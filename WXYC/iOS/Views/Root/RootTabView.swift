@@ -24,19 +24,27 @@ struct RootTabView: View {
     @Environment(Singletonia.self) private var appState
     @Environment(\.themeAppearance) private var appearance
 
-    /// LCD active brightness, moved by the theme's accent brightness offset.
+    /// Full brightness at zero accent offset, scaled down by a negative one.
     ///
-    /// `accentColor` and `lcdAccentColor` differ only by that offset, so a theme with
-    /// no offset keeps a tab tint that matches the LCD.
+    /// Deliberately not `lcdActiveBrightness`, which this used to start from. That
+    /// value overdrives past 1 on purpose — 1.24 dark, 1.5004 light — because the LCD
+    /// analyzer's segments are a gradient with headroom to spend it on. A tab glyph is
+    /// flat, and `Color(hue:saturation:brightness:)` clips its brightest channel at 1
+    /// and drags the authored saturation down with it, so the overdrive did not render
+    /// brighter, it rendered greyer: an accent authored at S=0.4 reached the screen at
+    /// S=0.1 under the light arm and S=0.26 under the dark one. Since that was the only
+    /// scheme-dependent term in the chain, it is the whole of why the accent read as
+    /// lost in light mode and correct in dark.
     ///
-    /// A negative offset scales the LCD value instead of subtracting from it, so the
-    /// tint fades evenly from the LCD brightness toward black. There is no cap at 1,
-    /// because a cap would jump the tint as soon as the offset left zero.
+    /// `accentColor` and `lcdAccentColor` differ only by the theme's accent brightness
+    /// offset, so the offset is still what moves the tint. A negative one scales full
+    /// brightness rather than subtracting from it, so the tint fades evenly toward
+    /// black with no jump as the offset leaves zero. A positive one has nowhere to go:
+    /// zero offset already sits at the top of the gamut.
     static func tabTintBrightness(for appearance: ThemeAppearance) -> Double {
-        let lcdBrightness = appearance.lcdActiveBrightness
         let accentOffset = appearance.accentColor.brightness - appearance.lcdAccentColor.brightness
-        guard accentOffset < 0 else { return lcdBrightness + accentOffset }
-        return max(0, lcdBrightness * (1 + accentOffset))
+        guard accentOffset < 0 else { return 1 }
+        return max(0, 1 + accentOffset)
     }
 
     var body: some View {

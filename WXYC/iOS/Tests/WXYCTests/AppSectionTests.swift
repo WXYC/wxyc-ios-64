@@ -58,59 +58,133 @@ struct AppSectionTests {
     }
 }
 
+/// The light arm of `lcdActiveBrightness`, which is what made the tab tint
+/// scheme-dependent: `1.24 × 1.21`, the host's deleted light correction folded into the
+/// package by wxyc-ios-64#1085 and never tuned since (wallpaper-ios#43).
+private nonisolated let lightLCDBrightness = 1.5004
+
+/// The dark arm, the value every shipped theme was actually tuned against.
+private nonisolated let darkLCDBrightness = 1.24
+
+/// Every `lcdActiveBrightness` the tint has to survive, the two live arms included.
+private nonisolated let lcdBrightnesses = [0.6, 1.0, darkLCDBrightness, 1.42, lightLCDBrightness]
+
+/// Hoisted to file scope: a wide tuple array inside `@Test(arguments:)` blows the
+/// type-checker, and these are read from an attribute, where an unqualified static
+/// member of the enclosing type does not reliably resolve.
+private nonisolated let tabTintCases: [(accent: Double, lcdAccent: Double, lcdActive: Double, expected: Double)] = [
+    // No offset: full brightness whatever the accent's or the LCD's own.
+    (accent: 0.35, lcdAccent: 0.35, lcdActive: 1.42, expected: 1.0),
+    (accent: 0.35, lcdAccent: 0.35, lcdActive: lightLCDBrightness, expected: 1.0),
+    // Raising has nowhere left to go: already at the top of the gamut.
+    (accent: 0.8, lcdAccent: 0.5, lcdActive: 1.0, expected: 1.0),
+    (accent: 1.0, lcdAccent: 0.8, lcdActive: darkLCDBrightness, expected: 1.0),
+    // Lowering takes that fraction off full brightness.
+    (accent: 0.5, lcdAccent: 0.8, lcdActive: 1.0, expected: 0.7),
+    (accent: 0.6, lcdAccent: 0.8, lcdActive: lightLCDBrightness, expected: 0.8),
+    // A large negative offset stops at black rather than going through it.
+    (accent: 0.0, lcdAccent: 1.0, lcdActive: 0.6, expected: 0.0),
+    (accent: 0.0, lcdAccent: 1.5, lcdActive: darkLCDBrightness, expected: 0.0),
+]
+
 @Suite("RootTabView tint")
 struct RootTabViewTintTests {
-    /// LCD active brightness, plus whatever the theme's accent offset adds: the accent
-    /// and the LCD accent differ by exactly that offset.
-    @Test(
-        "The tab tint is LCD active brightness moved by the accent offset",
-        arguments: [
-            // No offset: the tint matches the LCD whatever the accent's own brightness.
-            (accent: 0.35, lcdAccent: 0.35, lcdActive: 1.42, expected: 1.42),
-            (accent: 0.8, lcdAccent: 0.5, lcdActive: 1.0, expected: 1.3),
-            (accent: 0.5, lcdAccent: 0.8, lcdActive: 1.0, expected: 0.7),
-            // Lowering scales the LCD value, so -0.2 takes 20% off it.
-            (accent: 0.6, lcdAccent: 0.8, lcdActive: 1.5, expected: 1.2),
-            // Raising adds to the LCD value.
-            (accent: 1.0, lcdAccent: 0.8, lcdActive: 1.24, expected: 1.44),
-            // A large negative offset stops at black.
-            (accent: 0.0, lcdAccent: 1.0, lcdActive: 0.6, expected: 0.0),
-        ]
-    )
-    func tabTintBrightness(accent: Double, lcdAccent: Double, lcdActive: Double, expected: Double) {
-        // Seeded from the environment default rather than the memberwise
-        // initializer: `ThemeAppearance` is a submodule type with 13 stored
-        // properties, and keyword-constructing it here would make every field
-        // this test does not care about a host-side source break the moment
-        // Wallpaper adds one or drops a default. Mutating the fields under
-        // test keeps the host immune to both without a gitlink bump.
+    /// Seeded from the environment default rather than the memberwise initializer:
+    /// `ThemeAppearance` is a submodule type with 13 stored properties, and
+    /// keyword-constructing it here would make every field this test does not care
+    /// about a host-side source break the moment Wallpaper adds one or drops a
+    /// default. Mutating the fields under test keeps the host immune to both without
+    /// a gitlink bump.
+    private static func appearance(accent: Double, lcdAccent: Double, lcdActive: Double) -> ThemeAppearance {
         var appearance = EnvironmentValues().themeAppearance
         appearance.accentColor = AccentColor(hue: 120, saturation: 0.4, brightness: accent)
         appearance.lcdAccentColor = AccentColor(hue: 120, saturation: 0.4, brightness: lcdAccent)
         appearance.lcdActiveBrightness = lcdActive
+        return appearance
+    }
+
+    /// Zero offset is full brightness, and a negative offset scales down from there.
+    ///
+    /// The tint no longer carries the LCD's own brightness: `lcdActiveBrightness`
+    /// overdrives past 1 on purpose, which a glowing analyzer segment can spend and a
+    /// flat tab glyph cannot — see ``tintStaysInGamut``.
+    @Test("The tab tint is full brightness at zero offset, scaled down by a negative one", arguments: tabTintCases)
+    func tabTintBrightness(accent: Double, lcdAccent: Double, lcdActive: Double, expected: Double) {
+        let appearance = Self.appearance(accent: accent, lcdAccent: lcdAccent, lcdActive: lcdActive)
 
         #expect(abs(RootTabView.tabTintBrightness(for: appearance) - expected) < 0.000_001)
     }
 
-    /// Sweeps the slider from top to bottom: the tint must only ever get darker, and
-    /// by no more than one slider step's worth, so there is no jump anywhere,
-    /// including where the offset crosses zero.
-    @Test("The tab tint changes smoothly across the whole offset range", arguments: [0.6, 1.0, 1.24, 1.5004])
-    func tabTintBrightnessIsContinuous(lcdActive: Double) {
-        var appearance = EnvironmentValues().themeAppearance
-        appearance.lcdAccentColor = AccentColor(hue: 120, saturation: 0.4, brightness: 1.0)
-        appearance.lcdActiveBrightness = lcdActive
+    /// The regression this suite exists for. `Color(hue:saturation:brightness:)` clips
+    /// the brightest channel at 1 and drags the authored saturation down with it, so a
+    /// brightness above 1 does not render brighter — it renders greyer. At the light
+    /// arm's 1.5004 an accent authored at S=0.4 reached the screen at S=0.1, which is
+    /// why the accent read as lost in light mode and correct in dark: dark's 1.24
+    /// clipped the same way, only a third as hard.
+    ///
+    /// Asserting the arithmetic alone is what let this ship — the old expectations were
+    /// all satisfied while the top third of the slider rendered one identical colour.
+    @Test("The tab tint never leaves the displayable brightness range", arguments: lcdBrightnesses)
+    func tintStaysInGamut(lcdActive: Double) {
+        for step in stride(from: -200, through: 100, by: 1) {
+            let offset = Double(step) / 100
+            let appearance = Self.appearance(accent: 1.0 + offset, lcdAccent: 1.0, lcdActive: lcdActive)
+            let brightness = RootTabView.tabTintBrightness(for: appearance)
 
+            #expect(brightness >= 0)
+            #expect(brightness <= 1)
+        }
+    }
+
+    /// Dark mode always looked right and light mode did not, for one reason: the tint
+    /// read `lcdActiveBrightness`, the only scheme-dependent number in the chain. The
+    /// tab tint is the accent, and the accent does not change with the color scheme, so
+    /// neither may this.
+    @Test("The tab tint does not depend on the color scheme", arguments: [-1.0, -0.5, -0.2, -0.01, 0.0, 0.3, 1.0])
+    func tintIsSchemeIndependent(offset: Double) {
+        let dark = Self.appearance(accent: 1.0 + offset, lcdAccent: 1.0, lcdActive: darkLCDBrightness)
+        let light = Self.appearance(accent: 1.0 + offset, lcdAccent: 1.0, lcdActive: lightLCDBrightness)
+
+        #expect(RootTabView.tabTintBrightness(for: dark) == RootTabView.tabTintBrightness(for: light))
+    }
+
+    /// Sweeps the slider from top to bottom: the tint must only ever get darker, and by
+    /// no more than one slider step's worth, so there is no jump anywhere — including
+    /// where the offset crosses zero.
+    @Test("The tab tint changes smoothly across the whole offset range", arguments: lcdBrightnesses)
+    func tabTintBrightnessIsContinuous(lcdActive: Double) {
         let step = 0.01
-        let largestAllowedChange = step * max(lcdActive, 1) + 0.000_001
+        let largestAllowedChange = step + 0.000_001
         var previous: Double?
         for offset in stride(from: 1.0, through: -1.0, by: -step) {
-            appearance.accentColor = AccentColor(hue: 120, saturation: 0.4, brightness: 1.0 + offset)
+            let appearance = Self.appearance(accent: 1.0 + offset, lcdAccent: 1.0, lcdActive: lcdActive)
             let brightness = RootTabView.tabTintBrightness(for: appearance)
             if let previous {
                 #expect(brightness <= previous)
                 #expect(previous - brightness <= largestAllowedChange)
             }
+            previous = brightness
+        }
+    }
+
+    /// Every downward step of the slider has to move the value, with no plateau.
+    ///
+    /// A characterization pin, not a regression pin: it passed before the fix too,
+    /// because the value it reads moved monotonically even while the *rendered* colour
+    /// sat still. The dead zone the slider actually had is the same fact as the
+    /// clipping, so ``tintStaysInGamut`` is what catches it; this one only stops a
+    /// later mapping from introducing a flat step of its own.
+    @Test("Lowering the offset moves the tint on every step, with no plateau", arguments: lcdBrightnesses)
+    func loweringHasNoDeadZone(lcdActive: Double) {
+        let step = 0.01
+        var previous = RootTabView.tabTintBrightness(
+            for: Self.appearance(accent: 1.0, lcdAccent: 1.0, lcdActive: lcdActive)
+        )
+        for offset in stride(from: -step, through: -0.9, by: -step) {
+            let appearance = Self.appearance(accent: 1.0 + offset, lcdAccent: 1.0, lcdActive: lcdActive)
+            let brightness = RootTabView.tabTintBrightness(for: appearance)
+
+            #expect(brightness < previous)
             previous = brightness
         }
     }
