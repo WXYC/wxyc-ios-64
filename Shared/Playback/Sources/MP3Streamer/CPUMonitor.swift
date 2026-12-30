@@ -54,7 +54,12 @@ final class CPUMonitor {
     }
     
     // Derived from: https://stackoverflow.com/questions/8223348/ios-get-cpu-usage-from-application
-    private func getCPUUsage() -> Double {
+    /// Samples the CPU usage of every thread in the process, as a percentage of one
+    /// core. Returns `-1` if the kernel refuses the query.
+    ///
+    /// `internal`, not part of the public API: exposed so tests (`@testable import`)
+    /// can sample repeatedly and check that no thread port is kept.
+    func getCPUUsage() -> Double {
         var kernIsOk: kern_return_t
         var taskInfo = task_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<task_basic_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -81,7 +86,18 @@ final class CPUMonitor {
         guard let threadList else {
             return 0.0
         }
-        
+
+        // `task_threads` hands over a send right to every thread as well as the array
+        // holding them. Freeing the array alone keeps the rights: they add up on live
+        // threads' ports, and become dead names when threads exit.
+        defer {
+            for i in 0..<Int(threadCount) {
+                mach_port_deallocate(mach_task_self_, threadList[i])
+            }
+            let size = vm_size_t(Int(threadCount) * MemoryLayout<thread_t>.stride)
+            vm_deallocate(mach_task_self_, vm_address_t(bitPattern: threadList), size)
+        }
+
         var totalUsageOfCPU: Double = 0.0
         
         for i in 0..<Int(threadCount) {
@@ -102,11 +118,6 @@ final class CPUMonitor {
             totalUsageOfCPU += Double(threadInfo.cpu_usage) / Double(TH_USAGE_SCALE) * 100.0
         }
         
-        let itemSize = MemoryLayout<thread_t>.stride
-        let totalSize = Int(threadCount) * itemSize
-        let address = unsafeBitCast(threadList, to: vm_address_t.self)
-        vm_deallocate(mach_task_self_, address, vm_size_t(totalSize))
-
         return totalUsageOfCPU
     }
 }

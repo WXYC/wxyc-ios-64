@@ -165,7 +165,11 @@ final class DebugMetricsProvider {
 
     // MARK: - CPU Usage
 
-    private func measureCPUUsage() -> Double {
+    /// Samples the CPU usage of every thread in the process, as a percentage of one core.
+    ///
+    /// `internal` so tests (`@testable import`) can sample repeatedly and check that no
+    /// thread port is kept.
+    func measureCPUUsage() -> Double {
         var threadList: thread_act_array_t?
         var threadCount: mach_msg_type_number_t = 0
 
@@ -174,7 +178,12 @@ final class DebugMetricsProvider {
             return 0
         }
 
+        // `task_threads` hands over a send right to every thread as well as the array
+        // holding them, so freeing the array alone would keep the rights.
         defer {
+            for i in 0..<Int(threadCount) {
+                mach_port_deallocate(mach_task_self_, threads[i])
+            }
             let size = vm_size_t(MemoryLayout<thread_t>.stride * Int(threadCount))
             vm_deallocate(mach_task_self_, vm_address_t(bitPattern: threads), size)
         }
