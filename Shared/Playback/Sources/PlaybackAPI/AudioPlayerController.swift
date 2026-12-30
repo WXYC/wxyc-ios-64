@@ -1912,7 +1912,7 @@ extension AudioPlayerController {
                 if newState == .playing {
                     self.disarmStartupWatchdog()
                     // Before leaving the pattern, which forgets the attribution.
-                    self.closeStallOnPlaying()
+                    self.finishReconnectingOnPlaying()
                     self.leaveHoldingPattern()
                     self.startHeartbeat()
                 } else {
@@ -2234,8 +2234,13 @@ extension AudioPlayerController {
         let attemptNumber = backoffTimer.numberOfAttempts
         Log(.info, category: .playback, "Reconnect attempt \(attemptNumber)/\(backoffTimer.maximumAttempts), waiting \(String(format: "%.1f", waitTime))s")
 
+        // Cancel before overwriting: a task still sleeping here would be out of
+        // `stop()`'s reach, and would wake to restart audio the listener stopped
+        // (#1259). When the ramp continues itself, the task being cancelled is the
+        // caller, which returns straight after this.
+        reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
 
             if self.player.isPlaying {
                 Log(.info, category: .playback, "Already playing, cancelling reconnect")
@@ -2246,7 +2251,7 @@ extension AudioPlayerController {
 
             do {
                 try await Task.sleep(for: .seconds(waitTime))
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.playbackIntended else { return }
 
                 #if os(iOS) || os(tvOS)
                 guard self.activateAudioSession() else {
@@ -2270,7 +2275,7 @@ extension AudioPlayerController {
                 // next retry, and tore down the in-flight connection.
                 // See `StallRecoverySabotageTests` / Bug A.
                 let reachedPlaying = await self.waitForPlayingOrError(timeout: .seconds(3))
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.playbackIntended else { return }
 
                 if !reachedPlaying {
                     self.attemptReconnectWithExponentialBackoff()
@@ -2283,7 +2288,8 @@ extension AudioPlayerController {
                     self.backoffTimer.reset()
                 }
             } catch {
-                self.backoffTimer.reset()
+                // Cancelled. The backoff now belongs to whatever cancelled this
+                // task, which may already have started another ramp on it.
             }
         }
     }
@@ -2341,8 +2347,10 @@ extension AudioPlayerController {
     /// recovery is attributed correctly (`.holdingFallback` for the timed
     /// cadence, `.reachabilityResume` for a `→ satisfied` edge). See #517.
     private func scheduleHoldingReconnect(after holdInterval: TimeInterval, trigger: RecoveryMethod) {
+        // Cancel before overwriting, as in `attemptReconnectWithExponentialBackoff()`.
+        reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
 
             // Intent dropped (stop / play-abort) — close the CPU session and
             // leave the holding pattern. `endSession` is idempotent, so the
@@ -2372,9 +2380,8 @@ extension AudioPlayerController {
                 }
                 await self.performHoldingReconnectAttempt(trigger: trigger)
             } catch {
-                // Sleep interrupted (cancellation); intent-driven teardown owns
-                // ending the session, so just clear backoff state.
-                self.backoffTimer.reset()
+                // Cancelled; whatever cancelled this task owns the session and the
+                // backoff.
             }
         }
     }
@@ -2388,8 +2395,8 @@ extension AudioPlayerController {
         // The holding pattern may have been left out from under a still-sleeping
         // fallback timer: `leaveHoldingPattern()` (fired by the universal
         // `.playing` recovery signal / stop / manual play) disengages the pattern
-        // but does not cancel `reconnectTask`, so a stranded timer can still wake
-        // here. With reachability injected the gate below already blocks it (the
+        // without itself cancelling `reconnectTask`, so a stranded timer can still
+        // wake here. With reachability injected the gate below already blocks it (the
         // cache was reset to `nil`), but on the blind (nil-reachability) path the
         // gate is inert — so guard the engaged flag directly to keep a stray
         // attempt from firing a session activation + `player.play()` against
@@ -2524,7 +2531,8 @@ extension AudioPlayerController {
     /// `trigger` is the attribution the resulting recovery is credited with.
     private func triggerHoldingReconnectOnSatisfiedEdge(trigger: RecoveryMethod) {
         guard holdingPatternEngaged, !holdingReconnectInFlight else { return }
-        reconnectTask?.cancel()
+        // The holding attempt replaces any ramp a later stall started.
+        backoffTimer.reset()
         scheduleHoldingReconnect(after: 0, trigger: trigger)
     }
 
@@ -2560,21 +2568,27 @@ extension AudioPlayerController {
         return player.state == .playing
     }
 
-    /// Closes an open stall when the player reaches `.playing`, whichever attempt
-    /// got it there. An attempt watches its own connect for only a few seconds, but
-    /// `MP3Streamer` keeps retrying after that, so audio can return while the next
-    /// attempt is still sleeping. A holding-pattern timer then wakes to a pattern
-    /// already left and returns, which would leave the stall open for good (#1254).
+    /// Ends reconnecting when the player reaches `.playing`, whichever attempt got it
+    /// there: credits an open stall, and cancels the attempt that is still pending. An
+    /// attempt watches its own connect for only a few seconds, but `MP3Streamer` keeps
+    /// retrying after that, so audio can return while the next attempt is still
+    /// sleeping (#1254). Left alone, a holding-pattern timer would leave the stall open
+    /// for good, and a ramp timer would outlive a later `stop()`.
     ///
-    /// `player.isPlaying` screens out a `.playing` from before the stall that the
-    /// state stream delivers after it.
-    private func closeStallOnPlaying() {
-        guard stallStartTime != nil, player.isPlaying else { return }
+    /// The task cancelled may be the attempt that succeeded, still waiting to see
+    /// `.playing`. All it had left was the crediting and resetting done here, and the
+    /// caller's `leaveHoldingPattern()`.
+    ///
+    /// `player.isPlaying` screens out a `.playing` from before a stall that the state
+    /// stream delivers after it.
+    private func finishReconnectingOnPlaying() {
+        guard player.isPlaying else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
         // Entering the holding pattern resets the backoff, so a non-zero count means
         // a later stall has restarted the bounded ramp, and the ramp gets the credit.
         let isHolding = holdingPatternEngaged && backoffTimer.numberOfAttempts == 0
         captureRecoveryIfNeeded(method: isHolding ? holdingReconnectTrigger : nil)
-        // So the next stall starts a fresh ramp even if this one's timer still sleeps.
         backoffTimer.reset()
     }
 

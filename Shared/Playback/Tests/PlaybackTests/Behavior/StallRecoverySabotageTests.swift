@@ -53,7 +53,8 @@ struct StallRecoverySabotageTests {
     }
 
     private static func makeFixture(
-        backoff: ExponentialBackoff = .default
+        backoff: ExponentialBackoff = .default,
+        startupWatchdogSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) -> Fixture {
         let mockPlayer = MockAudioPlayer(url: URL(string: "https://example.com/stream")!)
         let mockAnalytics = MockStructuredAnalytics()
@@ -66,14 +67,16 @@ struct StallRecoverySabotageTests {
             remoteCommandCenter: MockRemoteCommandCenter(),
             notificationCenter: notificationCenter,
             analytics: mockAnalytics,
-            backoffTimer: backoff
+            backoffTimer: backoff,
+            startupWatchdogSleep: startupWatchdogSleep
         )
         #else
         let controller = AudioPlayerController(
             player: mockPlayer,
             notificationCenter: notificationCenter,
             analytics: mockAnalytics,
-            backoffTimer: backoff
+            backoffTimer: backoff,
+            startupWatchdogSleep: startupWatchdogSleep
         )
         #endif
 
@@ -202,6 +205,76 @@ struct StallRecoverySabotageTests {
         #expect(fixture.mockAnalytics.typedEvents(ofType: StallRecoveryEvent.self).isEmpty)
 
         fixture.controller.tearDown(reason: .test)
+    }
+
+    // MARK: - #1259: no reconnect attempt outlives a stop
+
+    /// Two overlapping stalls, with and without a recovery between them. Either way
+    /// the first ramp's timer is still sleeping when the second ramp starts.
+    @Test("Stop reaches every reconnect attempt, including one a later stall replaced", arguments: [true, false])
+    func stopCancelsReplacedReconnectAttempts(recoversBetweenStalls: Bool) async {
+        let wait: TimeInterval = 1
+        let fixture = Self.makeFixture(
+            backoff: ExponentialBackoff(initialWaitTime: wait, maximumWaitTime: wait, maximumAttempts: 10)
+        )
+        await Self.startPlaying(fixture)
+
+        // The first attempt is immediate and fails fast; the second sleeps for `wait`.
+        await Self.triggerStall(fixture)
+        fixture.mockPlayer.simulateStateChange(to: .error(.connectionFailed("sabotage")))
+        await pollUntil { fixture.controller.backoffTimer.numberOfAttempts == 2 }
+        await Self.waitForAsync()
+        let playCalls = fixture.mockPlayer.playCallCount
+
+        if recoversBetweenStalls {
+            fixture.mockPlayer.simulateStateChange(to: .playing)
+            await pollUntil { fixture.controller.state == .playing }
+            fixture.mockPlayer.simulateStateChange(to: .stalled)
+        }
+        fixture.mockPlayer.simulateStall()
+        let expectedAttempts: UInt = recoversBetweenStalls ? 1 : 3
+        await pollUntil { fixture.controller.backoffTimer.numberOfAttempts == expectedAttempts }
+        await Self.waitForAsync()
+        #expect(fixture.controller.backoffTimer.numberOfAttempts == expectedAttempts,
+                "The replaced attempt must not reset the new ramp's backoff")
+
+        fixture.controller.stop(reason: .test)
+        let playCallsAtStop = fixture.mockPlayer.playCallCount
+        #expect(playCallsAtStop <= playCalls + 1, "Precondition: the first timer must still have been sleeping")
+
+        try? await Task.sleep(for: .seconds(wait * 1.5))
+        #expect(fixture.mockPlayer.playCallCount == playCallsAtStop, "A reconnect attempt restarted playback after stop")
+    }
+
+    /// A startup that recovers without a stall leaves a sleeping attempt behind too.
+    @Test("Reaching .playing cancels the attempt still sleeping, even with no stall open")
+    func playingCancelsTheSleepingStartupAttempt() async throws {
+        let wait: TimeInterval = 1
+        let gate = StartupWatchdogGate()
+        let fixture = Self.makeFixture(
+            backoff: ExponentialBackoff(initialWaitTime: wait, maximumWaitTime: wait, maximumAttempts: 10),
+            startupWatchdogSleep: gate.sleep
+        )
+        fixture.mockPlayer.shouldAutoUpdateState = false
+        fixture.controller.play(reason: .test)
+        try await gate.waitForArm()
+        fixture.mockPlayer.simulateStateChange(to: .error(.connectionFailed("sabotage")))
+        gate.release()
+        await pollUntil { fixture.controller.backoffTimer.numberOfAttempts == 2 }
+        // Let the second attempt get past its own playing check and into its sleep.
+        await Self.waitForAsync()
+
+        fixture.mockPlayer.simulateStateChange(to: .playing)
+        await pollUntil { fixture.controller.isPlaying }
+        await Self.waitForAsync()
+        let playCalls = fixture.mockPlayer.playCallCount
+
+        try? await Task.sleep(for: .seconds(wait * 1.5))
+        #expect(fixture.mockPlayer.playCallCount == playCalls)
+        #expect(fixture.mockAnalytics.typedEvents(ofType: StallRecoveryEvent.self).isEmpty)
+
+        fixture.controller.tearDown(reason: .test)
+        gate.releaseAll()
     }
 
     // MARK: - #512: ramp exhaustion enters a holding pattern, not silence
