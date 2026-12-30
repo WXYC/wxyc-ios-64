@@ -2,19 +2,19 @@
 //  ConcertEntityQuery.swift
 //  Intents
 //
-//  AppEntity query for ConcertEntity, mirroring `PlaycutEntityQuery`/
-//  `ShowEntityQuery`. Lands a wireable shape with an injectable source and a
-//  safe empty default; the production `entities(for:)` source binding is a
-//  later slice. F3 wires the iOS 27-gated `IndexedEntityQuery` reindex
+//  AppEntity query for ConcertEntity, mirroring `PlaycutEntityQuery`. The
+//  query the AppIntents runtime builds with `init()` resolves ids and
+//  suggestions through the `concertsFetching` `@Dependency`; tests can inject
+//  a source instead. F3 wires the iOS 27-gated `IndexedEntityQuery` reindex
 //  handlers (`ConcertEntityQuery+IndexedEntityQuery.swift`), which read the
 //  `reindexer`/`concertsFetching`/`analytics` `@Dependency` properties below.
 //
 //  All three `@Dependency`-backed properties are declared here — not in the
 //  F3 extension file — because a Swift extension cannot add stored
 //  properties, and `@Dependency`'s backing storage is a stored property.
-//  They're unused outside the iOS 27 reindex extension but must live on the
-//  primary struct declaration for that extension to reach them, mirroring
-//  `PlaycutEntityQuery`'s `reindexer`/`analytics` properties exactly.
+//  `reindexer`/`analytics` are unused outside the iOS 27 reindex extension
+//  but must live on the primary struct declaration for that extension to
+//  reach them, mirroring `PlaycutEntityQuery`'s properties exactly.
 //
 //  Created by Jake Bromberg on 07/24/26.
 //  Copyright © 2026 WXYC. All rights reserved.
@@ -33,16 +33,12 @@ public struct ConcertEntityQuery: EntityQuery {
     @Dependency
     var reindexer: any SpotlightReindexer<Concert>
 
-    /// Fetch seam the F3 reindex handlers use to resolve concerts by id
-    /// (`reindexEntities(for:)`) and to fetch the curated window
-    /// (`reindexAllEntities()`). Distinct from `source` below: `source` is
-    /// this query's own `entities(for:)` seam (injectable via `init(source:)`
-    /// for tests, empty by default in production); the reindex handlers need
-    /// a real network-capable fetcher, injected the same way
+    /// Production concert source for `entities(for:)`, `suggestedEntities()`,
+    /// and the F3 reindex handlers. Injected the same way
     /// `PlaycutEntityQuery.historyStore` is — there's no app-level call site
-    /// between the system and an `IndexedEntityQuery` handler through which
-    /// to pass one as a parameter, unlike `ToursNearMe.perform()` (app
-    /// target), which builds its own via `AppIntentServices.concertsFetcher()`.
+    /// between the system and a query through which to pass one as a
+    /// parameter, unlike `ToursNearMe.perform()` (app target), which builds
+    /// its own via `AppIntentServices.concertsFetcher()`.
     @Dependency
     var concertsFetching: any ConcertsFetching
 
@@ -52,21 +48,22 @@ public struct ConcertEntityQuery: EntityQuery {
     @Dependency
     var analytics: any AnalyticsService
 
-    /// Injectable seam for `entities(for:)`. Production `init()` (the
-    /// AppIntents runtime's entry point) defaults it to an empty source — the
-    /// safe F1 default this type shipped with; the F3 reindex handlers below
-    /// resolve through `concertsFetching` instead, not through this closure.
-    private let source: ConcertSource
+    /// Injectable seam for tests. `nil` in production, where `init()` (the
+    /// AppIntents runtime's entry point) leaves it unset and the query falls
+    /// back to `concertsFetching`.
+    private let source: ConcertSource?
 
     public init() {
-        self.init(source: { _ in [] })
+        self.source = nil
     }
 
     public init(source: @escaping ConcertSource) {
         self.source = source
     }
 
-    /// Resolves `identifiers` to entities via the injected source. `identifiers`
+    /// Resolves `identifiers` to entities via the injected source (tests) or
+    /// `concertsFetching` (production). A cancelled show still resolves, so a
+    /// saved shortcut or an already-indexed result can open it. `identifiers`
     /// bridges to the backend's `Int` id space first (see `EntityID.concertID`),
     /// dropping any entry that doesn't fit — defensive, never the case for an
     /// id this app itself constructed. The result preserves the input order and
@@ -78,13 +75,53 @@ public struct ConcertEntityQuery: EntityQuery {
         await resolveEntities(
             identifiers: identifiers,
             rawID: \.concertID,
-            from: source,
+            from: resolveConcerts(for:),
             id: \.id,
             makeEntity: ConcertEntity.init(concert:)
         )
     }
 
+    /// The upcoming curated concerts a Shortcuts picker or Siri offers, leaving
+    /// out cancelled shows. A failed fetch throws rather than claiming there
+    /// are no concerts.
     public func suggestedEntities() async throws -> [ConcertEntity] {
-        []
+        guard source == nil else { return [] }
+        return try await curatedWindow()
+            .filter { $0.status != .cancelled }
+            .compactMap(ConcertEntity.init(concert:))
+    }
+
+    /// Looks `ids` up in the curated window, then fetches the rest one by one:
+    /// a past, uncurated, or later-page concert is still a valid id. An id
+    /// that can't be fetched is left out so it doesn't fail the others, and a
+    /// failed window fetch only means every id is fetched individually.
+    private func resolveConcerts(for ids: [Int]) async -> [Concert] {
+        if let source {
+            return await source(ids)
+        }
+        guard !ids.isEmpty else { return [] }
+
+        let requested = Set(ids)
+        let window = (try? await curatedWindow()) ?? []
+        var concerts = window.filter { requested.contains($0.id) }
+
+        for id in requested.subtracting(concerts.map(\.id)) {
+            if let concert = try? await concertsFetching.fetchConcert(id: id) {
+                concerts.append(concert)
+            }
+        }
+        return concerts
+    }
+
+    /// Fetches the same curated window `ToursNearMeQuery` answers from.
+    private func curatedWindow() async throws -> [Concert] {
+        let params = ToursNearMeQuery.fetchRequestParameters(now: Date())
+        return try await concertsFetching.fetchConcerts(
+            curated: params.curated,
+            from: params.from,
+            to: params.to,
+            page: params.page,
+            limit: params.limit
+        ).concerts
     }
 }
