@@ -401,6 +401,9 @@ public final class RadioPlayerController: PlaybackController {
     
     private var playbackTimer = Timer.start()
     internal var backoffTimer: ExponentialBackoff
+    /// The live reconnect attempt; nil when there is none. A task that finishes clears
+    /// this itself. Anything replacing the task cancels it first, so a task that was not
+    /// cancelled is still the current one.
     private var reconnectTask: Task<Void, Never>?
 
     private let analytics: AnalyticsService
@@ -420,9 +423,7 @@ public final class RadioPlayerController: PlaybackController {
     /// closures this replaced, just narrowed to the `Playback` package rather
     /// than exposed as an anonymous closure pair.
     package var wasPlayingBeforeRouteDisconnect = false
-    /// The getter is `package` so `PlaybackInterruptionRouteHandler` can read it
-    /// through `PlaybackInterruptionContext`.
-    package private(set) var playbackIntended = false
+    private var playbackIntended = false
     /// Stable per-listen identifier (#665), generated at the play intent
     /// alongside `playbackTimer` and threaded onto every playback analytics
     /// event so one continuous listen can be reconstructed from the event
@@ -518,13 +519,18 @@ private extension RadioPlayerController {
                 guard let self else { return }
                 analytics.capture(InterruptionEvent(type: .began, sessionID: self.sessionID))
             },
-            onInterruptionBeganHandled: { [weak self] in self?.state = .interrupted },
+            onInterruptionBeganHandled: { [weak self] in
+                // A play that has failed for good stays failed. `.interrupted` would
+                // make it look requested again, and the next unplug would act on it.
+                guard let self, !self.state.isError else { return }
+                self.state = .interrupted
+            },
             onRouteChangeReceived: { reason in
                 Log(.info, category: .playback, "Session route changed: reason=\(reason.rawValue)")
             },
             onRouteChangeRestartFallback: { [weak self] in
                 guard let self else { return }
-                if self.playbackIntended && !self.radioPlayer.isPlaying {
+                if self.hasLivePlayRequest && !self.radioPlayer.isPlaying {
                     self.radioPlayer.play()
                 }
             }
@@ -552,7 +558,11 @@ private extension RadioPlayerController {
             return
         }
         Log(.info, category: .playback, "Attempting to reconnect with exponential backoff \(self.backoffTimer).")
+        reconnectTask?.cancel()
         reconnectTask = Task {
+            guard !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self.reconnectTask = nil } }
+
             if self.radioPlayer.isPlaying {
                 captureRecoveryIfNeeded()
                 self.backoffTimer.reset()
@@ -571,8 +581,7 @@ private extension RadioPlayerController {
                     self.backoffTimer.reset()
                 }
             } catch {
-                self.backoffTimer.reset()
-                return
+                // Cancelled. The backoff now belongs to whatever cancelled this task.
             }
         }
     }
@@ -803,15 +812,20 @@ private extension RadioPlayerController {
 
 #if os(iOS) || os(tvOS)
 extension RadioPlayerController: PlaybackInterruptionContext {
-    /// `playbackIntended`, `sessionID`, `wasPlayingBeforeRouteDisconnect`,
+    /// `sessionID`, `wasPlayingBeforeRouteDisconnect`,
     /// `tearDown(reason:)`, and `play(reason:)` are satisfied by the members
-    /// declared above (the first three widened from `private` to `package`
+    /// declared above (the first two widened from `private` to `package`
     /// so `PlaybackInterruptionRouteHandler` can read/write them through this
     /// conformance). `playbackDuration` has no controller-owned equivalent —
     /// unlike `AudioPlayerController`, this controller only ever derived it
     /// inline from `playbackTimer` — so it's added here, package-scoped,
     /// purely for this conformance.
     package var playbackDuration: TimeInterval { playbackTimer.duration() }
+
+    /// Once the bounded ramp is used up, nothing is left to restore the stream.
+    package var hasLivePlayRequest: Bool {
+        isPlaybackRequested || (playbackIntended && reconnectTask != nil)
+    }
 
     /// Always false: `play(reason:)` drops the request when the session won't activate,
     /// rather than deferring it.

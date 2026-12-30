@@ -62,7 +62,7 @@ public final class PlaybackInterruptionRouteHandler {
 
     /// - Parameters:
     ///   - notificationCenter: Observed for `InterruptionMessage` and `RouteChangeMessage`.
-    ///   - context: The mandatory, non-divergent state accessors (`playbackIntended`, `isStartAwaitingSessionActivation`, `sessionID`, `playbackDuration`, `wasPlayingBeforeRouteDisconnect`, `tearDown(reason:)`, `play(reason:)`) — held weakly, since this handler is owned by the same controller it reads from.
+    ///   - context: The mandatory, non-divergent state accessors (`hasLivePlayRequest`, `isStartAwaitingSessionActivation`, `sessionID`, `playbackDuration`, `wasPlayingBeforeRouteDisconnect`, `tearDown(reason:)`, `play(reason:)`) — held weakly, since this handler is owned by the same controller it reads from.
     ///   - analytics: Sink for the shared `PlaybackStoppedEvent` capture.
     ///   - onInterruptionReceived: Fired with the raw interruption type before the switch — e.g. for logging. Default no-op.
     ///   - onInterruptionWillStopForPlayback: Fired immediately before the shared `PlaybackStoppedEvent` capture on a `.began` that is actually stopping requested playback — e.g. Radio's `InterruptionEvent` capture. Default no-op.
@@ -136,7 +136,7 @@ public final class PlaybackInterruptionRouteHandler {
             // no sound, and `.ended` starts it through `onInterruptionEndedWithoutResume`
             // whether or not the system suggests resuming.
             wasPlayingBeforeInterruption = context.map {
-                $0.playbackIntended && !$0.isStartAwaitingSessionActivation
+                $0.hasLivePlayRequest && !$0.isStartAwaitingSessionActivation
             } ?? false
             if wasPlayingBeforeInterruption {
                 onInterruptionWillStopForPlayback()
@@ -170,7 +170,7 @@ public final class PlaybackInterruptionRouteHandler {
         case .oldDeviceUnavailable:
             // Headphones unplugged - stop playback per Apple HIG. That includes a start
             // or reconnect still under way, which would otherwise finish on the speaker.
-            let wasPlaying = context?.playbackIntended ?? false
+            let wasPlaying = context?.hasLivePlayRequest ?? false
             context?.wasPlayingBeforeRouteDisconnect = wasPlaying
             if wasPlaying {
                 analytics.capture(PlaybackStoppedEvent(
