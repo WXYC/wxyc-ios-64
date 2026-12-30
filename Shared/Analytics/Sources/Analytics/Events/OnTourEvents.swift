@@ -344,6 +344,8 @@ public struct ConcertShareInitiated: ConcertIntentEvent {
 /// - `"saved"` — an event landed in the calendar.
 /// - `"failed"` — access was granted but the save threw. Only the Siri path can
 ///   produce this; the in-app editor surfaces its own errors.
+/// - `"show_cancelled"` — the show itself was cancelled, so nothing was saved.
+///   Siri only, and not to be confused with `"cancelled"` above.
 ///
 /// `surface` is `"detail"`, `"row"`, or `"siri"`. Siri reports through this same
 /// event rather than one of its own: a listener who adds a show by voice added a

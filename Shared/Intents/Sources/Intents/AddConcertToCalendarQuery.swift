@@ -50,8 +50,11 @@ public enum AddConcertToCalendarQuery {
         /// without re-mapping.
         case added(Concert, ConcertCalendarEvent)
         /// `fetcher.fetchConcert(id:)` couldn't resolve the concert (a 404 --
-        /// a since-cancelled or unknown show, or a transient fetch failure).
+        /// an unknown show, or a transient fetch failure).
         case concertUnavailable
+        /// The show was cancelled, so nothing was saved and calendar access
+        /// was never requested.
+        case concertCancelled(Concert)
         /// The listener declined (or previously declined) write-only
         /// calendar access.
         case accessDenied(Concert)
@@ -61,8 +64,8 @@ public enum AddConcertToCalendarQuery {
     }
 
     /// Resolves `concertID` to a `Concert`, maps it to a `ConcertCalendarEvent`,
-    /// requests calendar access, and saves it -- in that order, so a denied
-    /// or unavailable concert never reaches `calendarStore.save(_:)`.
+    /// requests calendar access, and saves it -- in that order, so a denied,
+    /// cancelled or unavailable concert never reaches `calendarStore.save(_:)`.
     public static func resolveAndSave(
         concertID: Int,
         fetcher: any ConcertsFetching,
@@ -70,6 +73,10 @@ public enum AddConcertToCalendarQuery {
     ) async -> Outcome {
         guard let concert = try? await fetcher.fetchConcert(id: concertID) else {
             return .concertUnavailable
+        }
+
+        guard concert.status != .cancelled else {
+            return .concertCancelled(concert)
         }
 
         let calendarEvent = ConcertCalendarEvent(concert)

@@ -496,6 +496,9 @@ struct AddConcertToCalendarIntent: AppIntent, InstanceDisplayRepresentable {
             return .result(dialog: "Added \(calendarEvent.title) to your calendar.")
         case .concertUnavailable:
             return .result(dialog: "Couldn’t find that show to add to your calendar.")
+        case .concertCancelled(let concert):
+            record(concert, "show_cancelled")
+            return .result(dialog: "\(concert.headlineName) has been cancelled, so it wasn’t added to your calendar.")
         case .accessDenied(let concert):
             record(concert, "denied")
             return .result(dialog: "Turn on calendar access for WXYC in Settings to add shows to your calendar.")
