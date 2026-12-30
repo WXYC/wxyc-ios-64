@@ -65,6 +65,50 @@ nonisolated private let twicePressed: [PressCase] = [
     PressCase(name: "remote, then view, outside the window", deliveries: [(.remoteToggle, 0), (.view, 500)], presses: 2),
 ]
 
+/// What the player is doing when the button is pressed.
+enum PressSituation: String, CaseIterable, Sendable {
+    /// The first connect: asked for, no sound yet.
+    case connecting
+    /// A stall, with the controller retrying underneath.
+    case reconnecting
+    /// The player failed, and the request still stands.
+    case errored
+    case playing
+}
+
+/// One press, by the deliveries it arrives as, with the events and the outcome it should have.
+struct UnsettledPressCase: Sendable, CustomTestStringConvertible {
+    let situation: PressSituation
+    let deliveries: [PressDelivery]
+    let events: [String]
+    let keepsPlaying: Bool
+    var testDescription: String { "\(situation): \(deliveries.map { "\($0)" }.joined(separator: ", then "))" }
+}
+
+nonisolated private let unsettledPresses: [UnsettledPressCase] =
+    [PressSituation.connecting, .reconnecting].flatMap { situation in [
+        // A toggle alone cancels the start (Sentry IOS-4K/4M/4N).
+        UnsettledPressCase(situation: situation, deliveries: [.view], events: ["stop"], keepsPlaying: false),
+        UnsettledPressCase(situation: situation, deliveries: [.remoteToggle], events: ["stop"], keepsPlaying: false),
+        UnsettledPressCase(situation: situation, deliveries: [.remoteToggle, .view], events: ["stop"], keepsPlaying: false),
+        UnsettledPressCase(situation: situation, deliveries: [.view, .remoteToggle], events: ["stop"], keepsPlaying: false),
+        UnsettledPressCase(situation: situation, deliveries: [.remotePause, .view], events: ["stop"], keepsPlaying: false),
+        UnsettledPressCase(situation: situation, deliveries: [.view, .remotePause], events: ["stop"], keepsPlaying: false),
+        // The system showed play and sent play, so the start goes on, whichever arrives first.
+        UnsettledPressCase(situation: situation, deliveries: [.remotePlay, .view], events: ["play"], keepsPlaying: true),
+        UnsettledPressCase(situation: situation, deliveries: [.view, .remotePlay], events: ["stop", "play"], keepsPlaying: true),
+        UnsettledPressCase(situation: situation, deliveries: [.view, .remotePlay, .remotePlay], events: ["stop", "play"], keepsPlaying: true),
+    ] } + [
+        UnsettledPressCase(situation: .errored, deliveries: [.remotePause, .view], events: ["stop"], keepsPlaying: false),
+        UnsettledPressCase(situation: .errored, deliveries: [.view, .remotePause], events: ["play"], keepsPlaying: true),
+        UnsettledPressCase(situation: .errored, deliveries: [.remotePlay, .view], events: ["play"], keepsPlaying: true),
+        UnsettledPressCase(situation: .errored, deliveries: [.view, .remotePlay], events: ["play"], keepsPlaying: true),
+        UnsettledPressCase(situation: .errored, deliveries: [.remoteToggle, .view], events: ["play"], keepsPlaying: true),
+        UnsettledPressCase(situation: .errored, deliveries: [.view, .remoteToggle], events: ["play"], keepsPlaying: true),
+        // Playing already, a remote play changes nothing the listener hears, so the view's toggle still pauses.
+        UnsettledPressCase(situation: .playing, deliveries: [.remotePlay, .view], events: ["play", "stop"], keepsPlaying: false),
+    ]
+
 @Suite("Play/Pause presses")
 @MainActor
 struct PlayPausePressTests {
@@ -97,6 +141,54 @@ struct PlayPausePressTests {
         let isFlipped = !testCase.presses.isMultiple(of: 2)
         #expect(controller.isPlaybackRequested == (testCase.startsPlaying != isFlipped))
         controller.tearDown(reason: .test)
+    }
+
+    @Test("One press while the player is not simply playing or stopped", arguments: unsettledPresses)
+    func pressWhileUnsettled(_ testCase: UnsettledPressCase) async {
+        await enter(testCase.situation)
+        harness.mockAnalytics.reset()
+
+        for (index, delivery) in testCase.deliveries.enumerated() {
+            clock.withLock { $0 = start + .milliseconds(100 * index) }
+            delivery.send(to: controller)
+        }
+
+        let events = harness.mockAnalytics.events.compactMap { event -> String? in
+            switch event {
+            case is PlaybackStartedEvent: "play"
+            case is PlaybackStoppedEvent: "stop"
+            default: nil
+            }
+        }
+        #expect(events == testCase.events)
+        #expect(controller.isPlaybackRequested == testCase.keepsPlaying)
+        controller.tearDown(reason: .test)
+    }
+
+    /// Starts playback as the TV app does at launch, then brings the player to `situation`.
+    private func enter(_ situation: PressSituation) async {
+        let player = harness.mockPlayer
+        if situation == .connecting {
+            player.shouldAutoUpdateState = false
+            player.state = .loading
+        }
+        controller.play(reason: .tvOSCommand)
+        await harness.waitForAsync()
+
+        switch situation {
+        case .connecting:
+            #expect(controller.isLoading)
+        case .reconnecting:
+            harness.simulateStall()
+            await harness.waitUntil { controller.state == .stalled }
+            #expect(controller.state == .stalled)
+        case .errored:
+            player.simulateStateChange(to: .error(.connectionFailed("lost")))
+            await harness.waitUntil { !controller.isPlaybackRequested }
+            #expect(!controller.isPlaybackRequested)
+        case .playing:
+            #expect(controller.isPlaying)
+        }
     }
 
     @Test("A second delivery held up behind a slow start still belongs to the press")
