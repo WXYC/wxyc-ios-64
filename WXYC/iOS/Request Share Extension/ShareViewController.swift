@@ -14,6 +14,7 @@ import UIKit
 import SwiftUI
 import MusicShareKit
 import Logger
+import WXYCIntents
 
 @objc(ShareViewController)
 class ShareViewController: UIViewController {
@@ -21,6 +22,10 @@ class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         Log(.info, "ShareViewController viewDidLoad started")
+
+        // AppServices links WXYCIntents into this process, so the system may
+        // ask it to resolve a concert.
+        AppIntentsDependencies.registerConcertsFetchingForShareExtension()
 
         // Configure MusicShareKit. keychainAccessGroup resolves to nil in this
         // target today: ShareExtension.entitlements is referenced zero times in
