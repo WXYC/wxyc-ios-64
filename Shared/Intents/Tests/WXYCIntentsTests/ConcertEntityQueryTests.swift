@@ -21,6 +21,7 @@ import Foundation
 import Testing
 import Concerts
 import ConcertsTesting
+import Core
 @testable import WXYCIntents
 
 @Suite("ConcertEntityQuery")
@@ -127,12 +128,47 @@ struct ConcertEntityQueryTests {
         #expect(fetcher.requests.map(\.curated) == [true])
     }
 
-    @Test("in the widget process, ids resolve to nothing and suggestions report the failure")
+    @Test(
+        "a lookup that fails for any reason but a 404 throws instead of dropping the concert",
+        arguments: [
+            URLError(.notConnectedToInternet),
+            URLError(.timedOut),
+            HTTPStatusError(statusCode: 401),
+            HTTPStatusError(statusCode: 503),
+            CancellationError(),
+        ] as [any Error]
+    )
+    func defaultQueryReportsFailedLookup(error: any Error) async throws {
+        // Id 1 is in the window, so what fails the batch is id 2's own lookup.
+        let fetcher = ScriptedConcertsFetcher(window: .success([.stub(id: 1)]), byID: [2: .failure(error)])
+        let ids = try [1, 2].map { try #require(ConcertID(concertID: $0)) }
+
+        await #expect(throws: (any Error).self) {
+            try await makeDefaultQuery(fetcher).entities(for: ids)
+        }
+    }
+
+    @Test("the zero-argument query fetches by id when the window fetch fails")
+    func defaultQuerySurvivesFailedWindowFetch() async throws {
+        let fetcher = ScriptedConcertsFetcher(
+            window: .failure(URLError(.timedOut)),
+            byID: [1: .success(.stub(id: 1, headliningArtistRaw: "Jessica Pratt"))]
+        )
+        let id = try #require(ConcertID(concertID: 1))
+
+        let entities = try await makeDefaultQuery(fetcher).entities(for: [id])
+
+        #expect(entities.map(\.headlinerName) == ["Jessica Pratt"])
+    }
+
+    @Test("in the widget process, ids and suggestions both report the failure")
     func defaultQueryHandlesWidgetFetcher() async throws {
         let query = makeDefaultQuery(WidgetSafeConcertsFetching())
         let id = try #require(ConcertID(concertID: 1))
 
-        #expect(try await query.entities(for: [id]).isEmpty)
+        await #expect(throws: WidgetSafeConcertsFetching.Error.unavailable) {
+            try await query.entities(for: [id])
+        }
         await #expect(throws: WidgetSafeConcertsFetching.Error.unavailable) {
             try await query.suggestedEntities()
         }
@@ -155,5 +191,21 @@ private extension ConcertsResponse {
             concerts: concerts,
             pagination: PaginationInfo(page: 1, limit: 100, total: concerts.count, hasMore: false)
         )
+    }
+}
+
+/// Answers the window and each by-id lookup with its own result, which
+/// `StubConcertsFetcher` can't: its error fails every call.
+private struct ScriptedConcertsFetcher: ConcertsFetching {
+    let window: Result<[Concert], any Error>
+    let byID: [Int: Result<Concert, any Error>]
+
+    func fetchConcerts(curated: Bool, from: Date?, to: Date?, page: Int, limit: Int) async throws -> ConcertsResponse {
+        .window(try window.get())
+    }
+
+    func fetchConcert(id: Int) async throws -> Concert {
+        guard let result = byID[id] else { throw HTTPStatusError(statusCode: 404) }
+        return try result.get()
     }
 }

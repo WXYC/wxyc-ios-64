@@ -23,6 +23,7 @@
 import Analytics
 import AppIntents
 import Concerts
+import Core
 import Foundation
 
 public struct ConcertEntityQuery: EntityQuery {
@@ -67,12 +68,13 @@ public struct ConcertEntityQuery: EntityQuery {
     /// bridges to the backend's `Int` id space first (see `EntityID.concertID`),
     /// dropping any entry that doesn't fit — defensive, never the case for an
     /// id this app itself constructed. The result preserves the input order and
-    /// drops ids the source couldn't resolve, matching the AppIntents
-    /// `entities(for:)` contract. If the source returns duplicate ids the first
+    /// drops ids that don't exist, matching the AppIntents `entities(for:)`
+    /// contract; a lookup that failed for any other reason throws, so a saved
+    /// shortcut doesn't lose its concert while offline. If the source returns duplicate ids the first
     /// one wins — the query never traps. See `EntityQueryResolution.swift` for
     /// the shared keyed-by-backend-id resolution this delegates to.
     public func entities(for identifiers: [ConcertID]) async throws -> [ConcertEntity] {
-        await resolveEntities(
+        try await resolveEntities(
             identifiers: identifiers,
             rawID: \.concertID,
             from: resolveConcerts(for:),
@@ -92,10 +94,10 @@ public struct ConcertEntityQuery: EntityQuery {
     }
 
     /// Looks `ids` up in the curated window, then fetches the rest one by one:
-    /// a past, uncurated, or later-page concert is still a valid id. An id
-    /// that can't be fetched is left out so it doesn't fail the others, and a
-    /// failed window fetch only means every id is fetched individually.
-    private func resolveConcerts(for ids: [Int]) async -> [Concert] {
+    /// a past, uncurated, or later-page concert is still a valid id. Only a 404
+    /// leaves an id out; any other error is thrown. A failed window fetch only
+    /// means every id is fetched individually.
+    private func resolveConcerts(for ids: [Int]) async throws -> [Concert] {
         if let source {
             return await source(ids)
         }
@@ -106,8 +108,10 @@ public struct ConcertEntityQuery: EntityQuery {
         var concerts = window.filter { requested.contains($0.id) }
 
         for id in requested.subtracting(concerts.map(\.id)) {
-            if let concert = try? await concertsFetching.fetchConcert(id: id) {
-                concerts.append(concert)
+            do {
+                concerts.append(try await concertsFetching.fetchConcert(id: id))
+            } catch let error as HTTPStatusError where error.statusCode == 404 {
+                continue
             }
         }
         return concerts

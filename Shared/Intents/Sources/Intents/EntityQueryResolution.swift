@@ -62,17 +62,18 @@ func resolveEntities<Owner, Source, Entity>(
 /// the entity for that item. Preserves `identifiers`' order — dropping any
 /// entry `rawID` couldn't bridge at all — and drops ids `source` couldn't
 /// resolve or that failed to build an entity. If `source` returns duplicate
-/// ids, the first one wins — the query never traps.
+/// ids, the first one wins — the query never traps. Rethrows what `source`
+/// throws, so a source can tell a failed lookup from an id that doesn't exist.
 func resolveEntities<Owner, RawID: Hashable, Source, Entity>(
     identifiers: [EntityID<Owner>],
     rawID: (EntityID<Owner>) -> RawID?,
-    from source: (_ rawIDs: [RawID]) async -> [Source],
+    from source: (_ rawIDs: [RawID]) async throws -> [Source],
     id: (Source) -> RawID,
     makeEntity: (Source) -> Entity?
-) async -> [Entity] {
+) async rethrows -> [Entity] {
     let rawIDs = identifiers.compactMap(rawID)
     let byID = Dictionary(
-        await source(rawIDs).compactMap { item in makeEntity(item).map { (id(item), $0) } },
+        try await source(rawIDs).compactMap { item in makeEntity(item).map { (id(item), $0) } },
         uniquingKeysWith: { first, _ in first }
     )
     return rawIDs.compactMap { byID[$0] }
