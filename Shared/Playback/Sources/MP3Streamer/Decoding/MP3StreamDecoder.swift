@@ -889,6 +889,17 @@ final class MP3StreamDecoder: @unchecked Sendable {
         }
     }
 
+    /// Yields `buffer` on ``decodedBufferStream`` from the decoder queue, as a finished
+    /// conversion does.
+    ///
+    /// A test seam: how long real data takes to decode can't be controlled, so a test
+    /// can't otherwise make a buffer arrive after its connection was lost.
+    func deliverSyntheticBuffer(_ buffer: AVAudioPCMBuffer) {
+        decoderQueue.async { [self] in
+            bufferContinuation.yield(buffer)
+        }
+    }
+
     /// Delivers one synthetic packet callback on the decoder queue, exactly as the
     /// `AudioFileStream` packet callback does, and invokes `completion` once
     /// `handlePackets()` returns.
