@@ -349,6 +349,10 @@ public final actor PlaylistService: Sendable {
     /// Direct fetch method for widgets and extensions that need immediate data.
     /// First checks the cache, and if cache is empty or expired, fetches from network.
     /// This method is designed for widget timeline providers that have strict time constraints.
+    ///
+    /// A content-empty fetch, or one whose task was cancelled, is returned but never cached: the
+    /// fetcher reports a failure as an empty playlist, and a cached one would be served as a hit
+    /// for the whole cache lifespan. Leaving the entry absent sends the next call to the network.
     public func fetchPlaylist() async -> Playlist {
         // Try to get cached playlist first
         do {
@@ -359,6 +363,12 @@ public final actor PlaylistService: Sendable {
             // Cache miss or expired - fetch from network
             Log(.info, category: .network, "Cache miss, fetching fresh playlist")
             let playlist = await fetcher.fetchPlaylist()
+
+            // The same rule as `ingest(_:)`, which explains why an empty payload is never persisted.
+            guard !Task.isCancelled, !playlist.isContentEmpty else {
+                Log(.info, category: .network, "Not caching a fetch that was cancelled or came back content-empty")
+                return playlist
+            }
 
             // Cache the result for future use
             await cacheCoordinator.set(value: playlist, for: cacheKey, lifespan: Self.cacheLifespan)
