@@ -415,6 +415,9 @@ public final class AudioPlayerController {
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var stateObservationTask: Task<Void, Never>?
 
+    /// Keeps one Play/Pause press that arrives through two paths from toggling twice.
+    @ObservationIgnored private var pressGate: PlayPausePressGate
+
     // Exponential backoff for reconnection
     @ObservationIgnored internal var backoffTimer: ExponentialBackoff
     /// The live reconnect attempt, from the ramp or the holding pattern; nil when there
@@ -586,6 +589,8 @@ public final class AudioPlayerController {
     ///   - heartbeatSleep: The sleep behind each `playback_heartbeat` tick
     ///     (#666). Production keeps the real wall clock; tests substitute a
     ///     gate for the same reason as `startupWatchdogSleep` above. See #815.
+    ///   - now: The clock that tells one Play/Pause press delivered twice from
+    ///     two presses. Tests substitute one they advance by hand.
     public init(
         player: AudioPlayerProtocol,
         audioSession: AudioSessionProtocol?,
@@ -600,7 +605,8 @@ public final class AudioPlayerController {
         sessionActivationRetryDelay: Duration = .milliseconds(250),
         backgroundTasks: (any BackgroundTaskAssertionProtocol)? = nil,
         startupWatchdogSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.player = player
         self.audioSession = audioSession
@@ -616,6 +622,7 @@ public final class AudioPlayerController {
         self.defaults = defaults
         self.heartbeatInterval = heartbeatInterval
         self.heartbeatSleep = heartbeatSleep
+        self.pressGate = PlayPausePressGate(now: now)
 
         // NOTE: We intentionally do NOT call configureAudioSessionIfNeeded() here.
         // Setting the audio session category to .playback during init interrupts
@@ -644,7 +651,8 @@ public final class AudioPlayerController {
         defaults: DefaultsStorage = UserDefaults.standard,
         heartbeatInterval: Duration = .seconds(60),
         startupWatchdogSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.player = player
         self.notificationCenter = notificationCenter
@@ -656,6 +664,7 @@ public final class AudioPlayerController {
         self.defaults = defaults
         self.heartbeatInterval = heartbeatInterval
         self.heartbeatSleep = heartbeatSleep
+        self.pressGate = PlayPausePressGate(now: now)
 
         setUpPlayerObservation()
         setUpCPUAggregator()
@@ -693,13 +702,48 @@ public final class AudioPlayerController {
     /// and a listener trying to stop a stuck start restarted it
     /// (Sentry IOS-4K/4M/4N).
     ///
+    /// A `.tvOSCommand` toggle is a press of the Apple TV remote, which may also
+    /// arrive as a remote command; see `PlayPausePressGate`.
+    ///
     /// - Parameter reason: Why playback was toggled (for analytics)
     public func toggle(reason: PlaybackReason) {
+        guard reason == .tvOSCommand else { return togglePlayback(reason: reason) }
+        handlePress(via: .view) { togglePlayback(reason: reason) }
+    }
+
+    private func togglePlayback(reason: PlaybackReason) {
         if isPlaybackRequested {
             stop(reason: reason)
         } else {
             play(reason: reason)
         }
+    }
+
+    /// Runs `action` unless this is the second delivery of a press already
+    /// handled, which must change nothing and record no event.
+    ///
+    /// Only an action that changed what the listener asked for claims the press.
+    /// A remote pause while already stopped does nothing, so the view's toggle
+    /// after it still has to work.
+    private func handlePress(via path: PlayPausePressGate.Path, _ action: () -> Void) {
+        guard !pressGate.isSecondDelivery(via: path) else {
+            Log(.info, category: .playback, "Ignored a second delivery of one Play/Pause press (\(path))")
+            return
+        }
+        let wasRequested = isPlaybackRequested
+        action()
+        guard isPlaybackRequested != wasRequested else { return }
+        pressGate.recordPress(via: path)
+    }
+
+    /// The bodies of the remote command centre's play and toggle targets, named
+    /// for the same reason as `handleRemotePauseCommand()`.
+    package func handleRemotePlayCommand() {
+        handlePress(via: .remoteCommand) { play(reason: .remotePlayCommand) }
+    }
+
+    package func handleRemoteToggleCommand() {
+        handlePress(via: .remoteCommand) { toggle(reason: .remoteToggleCommand) }
     }
 
     /// Ends the listen: captures a `PlaybackStoppedEvent` — attributing
@@ -757,7 +801,7 @@ public final class AudioPlayerController {
     /// exercising the real lock-screen path rather than an approximation of it.
     /// Mirrors `RadioPlayerController.remotePauseOrStopCommand(_:)`.
     package func handleRemotePauseCommand() {
-        stop(reason: .remotePauseCommand)
+        handlePress(via: .remoteCommand) { stop(reason: .remotePauseCommand) }
     }
 
     /// Start playback
@@ -1629,7 +1673,7 @@ public final class AudioPlayerController {
         commandTargets.register(commandCenter.playCommand) { [weak self] _ in
             guard let self else { return .commandFailed }
             Task { @MainActor in
-                self.play(reason: .remotePlayCommand)
+                self.handleRemotePlayCommand()
             }
             return .success
         }
@@ -1649,7 +1693,7 @@ public final class AudioPlayerController {
         commandTargets.register(commandCenter.togglePlayPauseCommand) { [weak self] _ in
             guard let self else { return .commandFailed }
             Task { @MainActor in
-                self.toggle(reason: .remoteToggleCommand)
+                self.handleRemoteToggleCommand()
             }
             return .success
         }

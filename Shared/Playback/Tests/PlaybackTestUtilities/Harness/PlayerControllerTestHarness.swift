@@ -191,12 +191,15 @@ public final class PlayerControllerTestHarness {
     ///     activation retries (#514). Defaults to the 250ms production value;
     ///     tests that must outlast the whole budget inject a short delay.
     ///     Applies to the `.audioPlayerController` case only.
+    ///   - now: The clock that spaces Play/Pause presses. Defaults to the real
+    ///     one. Applies to the `.audioPlayerController` case only.
     public static func make(
         for testCase: PlayerControllerTestCase,
         backoffTimer: ExponentialBackoff = .default,
         heartbeatInterval: Duration = .seconds(60),
         heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        sessionActivationRetryDelay: Duration = .milliseconds(250)
+        sessionActivationRetryDelay: Duration = .milliseconds(250),
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) -> PlayerControllerTestHarness {
         let streamURL = URL(string: "https://audio-mp3.ibiblio.org/wxyc.mp3")!
         let mockPlayer = MockAudioPlayer(url: streamURL)
@@ -220,7 +223,8 @@ public final class PlayerControllerTestHarness {
                 heartbeatInterval: heartbeatInterval,
                 sessionActivationRetryDelay: sessionActivationRetryDelay,
                 backgroundTasks: mockBackgroundTasks,
-                heartbeatSleep: heartbeatSleep
+                heartbeatSleep: heartbeatSleep,
+                now: now
             )
 
             return PlayerControllerTestHarness(
