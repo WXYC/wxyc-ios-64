@@ -216,6 +216,34 @@ struct MusicServiceTests {
         #expect(!MusicService.spotify.matchesHost(of: url))
     }
 
+    @Test(
+        "A URL with the service's own host but a scheme other than http(s) never matches",
+        arguments: [
+            "//soundcloud.com/chuquimamanicondori/call-your-name",
+            "soundcloud://soundcloud.com/chuquimamanicondori/call-your-name",
+            "javascript://soundcloud.com/%0Aalert(1)",
+            "ftp://soundcloud.com/chuquimamanicondori/call-your-name",
+        ]
+    )
+    func doesNotMatchNonWebScheme(urlString: String) throws {
+        let url = try #require(URL(string: urlString))
+        #expect(url.host == "soundcloud.com", "fixture must be rejected for its scheme, not its host")
+        #expect(!MusicService.soundcloud.matchesHost(of: url))
+    }
+
+    @Test(
+        "Both web schemes match in any case",
+        arguments: [
+            "http://soundcloud.com/chuquimamanicondori/call-your-name",
+            "HTTP://SOUNDCLOUD.COM/chuquimamanicondori/call-your-name",
+            "HTTPS://soundcloud.com/chuquimamanicondori/call-your-name",
+        ]
+    )
+    func matchesWebSchemeCaseInsensitively(urlString: String) throws {
+        let url = try #require(URL(string: urlString))
+        #expect(MusicService.soundcloud.matchesHost(of: url))
+    }
+
     @Test("unknown never matches any host, since it declares no apex domains")
     func unknownNeverMatchesAnyHost() throws {
         let url = try #require(URL(string: "https://open.spotify.com/track/4iV5W9uYEdYUVa79Axb7Rh"))

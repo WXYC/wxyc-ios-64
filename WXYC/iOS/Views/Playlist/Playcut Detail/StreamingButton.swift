@@ -23,11 +23,11 @@ struct StreamingButton: View {
     @State private var showingSafari = false
     #endif
 
-    /// `url`, gated on actually belonging to `service` — a `spotify_url` field
+    /// `url`, gated on being a web URL that belongs to `service` — a `spotify_url` field
     /// holding a Deezer (or spoofed) host renders no button rather than a
     /// mislabeled one. Defense-in-depth against a mislabeled backend field;
     /// see `MusicService.matchesHost(of:)` and WXYC/wxyc-ios-64#563.
-    private var gatedURL: URL? {
+    var gatedURL: URL? {
         guard let url, service.matchesHost(of: url) else { return nil }
         return url
     }
