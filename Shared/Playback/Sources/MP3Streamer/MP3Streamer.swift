@@ -589,12 +589,12 @@ public final class MP3Streamer {
             // still drive the backoff ramp.
             switch streamingState {
             case .playing, .buffering, .stalled, .connecting, .reconnecting:
-                streamingState = .error(error)
                 // Deliberately NOT yielded to the internal event stream (#486): this is
                 // the transient pre-reconnect drop that usually recovers on the next
                 // connect. Emitting a StreamErrorEvent here would count a routine blip
                 // as a failure. The terminal outcome — recovery (.firstAudio/.recovery)
                 // or backoff exhaustion (yielded in attemptReconnect) — is what counts.
+                // Nor is it published as state: see attemptReconnect().
                 attemptReconnect()
             default:
                 // Stale: the session this error belongs to is already over.
@@ -780,7 +780,6 @@ public final class MP3Streamer {
             }
             let error = StreamStartupError.timedOut(seconds: configuration.startupTimeout)
             Log(.error, category: .playback, "Startup watchdog fired: playback did not begin within \(configuration.startupTimeout)s (state: \(streamingState)); escalating to reconnect")
-            streamingState = .error(error)
             // Surface the failure through the internal event stream so the
             // controller captures a StreamErrorEvent (classified as startupTimeout).
             eventContinuationInternal.yield(.error(error))
@@ -798,9 +797,9 @@ public final class MP3Streamer {
             // link refills from zero rather than from where it left off.
             //
             // The teardown yields `.disconnected`. It is handled after this method
-            // returns, by which point the state is `.error`, where the reconnect guard
-            // ignores it; the reconnect's own `.connected` is behind it in the same
-            // stream.
+            // returns, by which point the state is `.reconnecting` (or `.error`, if the
+            // backoff is exhausted), where the reconnect guard ignores it; the
+            // reconnect's own `.connected` is behind it in the same stream.
             resetStreamIO()
             attemptReconnect()
         default:
@@ -809,10 +808,37 @@ public final class MP3Streamer {
         }
     }
 
+    /// Schedules the next attempt of the reconnect ramp, or ends the ramp if its
+    /// attempts are used up.
+    ///
+    /// The state is `.reconnecting` from here until the attempt succeeds, through the
+    /// backoff wait as well as the attempt itself. `.error` is kept for a ramp that has
+    /// ended: the controller reads it as "nothing left to cancel", so publishing it
+    /// between attempts would turn the listener's stop into a play, and would make
+    /// foregrounding the app restart a ramp that is still running (#1254).
+    ///
+    /// A ramp that fails to restore audio the listener was already hearing ends in
+    /// `.stall` instead of `.error`. That hands the outage to the controller, whose own
+    /// ramp and uncapped holding pattern (#512) take over; it only records an `.error`,
+    /// so reporting one here would leave the listener in silence for good. The two ramps
+    /// run one after the other, and the controller's `play()` clears
+    /// `hasEmittedFirstAudio`, so an outage is handed over once.
     private func attemptReconnect() {
+        // Each attempt arms its own deadline when it starts. One left over from the
+        // attempt that just failed would otherwise expire during the backoff wait and be
+        // charged to an attempt that has not begun.
+        cancelStartupWatchdog()
+
         guard let waitTime = backoffTimer.nextWaitTime() else {
-            // Backoff exhausted - give up and transition to error state
             Log(.error, category: .playback, "Reconnect backoff exhausted after \(backoffTimer.numberOfAttempts) attempts")
+            if hasEmittedFirstAudio {
+                backoffTimer.reset()
+                // Recovery is still under way, now driven by the controller.
+                streamingState = .reconnecting
+                eventContinuationInternal.yield(.stall)
+                return
+            }
+            // Playback never started: give up and transition to error state.
             let error = HTTPStreamError.connectionFailed
             streamingState = .error(error)
             // Terminal, non-recursive failure: MP3Streamer has given up its HTTP
@@ -828,6 +854,10 @@ public final class MP3Streamer {
         let attemptNumber = backoffTimer.numberOfAttempts
         Log(.info, category: .playback, "Reconnect attempt \(attemptNumber)/\(backoffTimer.maximumAttempts), waiting \(String(format: "%.1f", waitTime))s")
 
+        streamingState = .reconnecting
+        // A stale `.error` from a connection already torn down can arrive during the wait
+        // and schedule another attempt; it must replace this one, not run beside it.
+        reconnectTask?.cancel()
         reconnectTask = Task {
             try? await Task.sleep(for: .seconds(waitTime))
 
@@ -841,17 +871,11 @@ public final class MP3Streamer {
             // the .playing transition disarms it on a successful reconnect.
             armStartupWatchdog()
 
-            // The attempt is now live, so its outcome has to count. Left in the previous
-            // attempt's `.error`, this one's failure would be dropped as stale and its
-            // startup timeout ignored, ending the ramp here (#1254).
-            streamingState = .reconnecting
-
             do {
                 // Success is reported by the `.connected` event, not by this returning.
                 try await connectUnlessStopped()
             } catch {
                 Log(.warning, category: .playback, "Reconnect failed: \(error)")
-                streamingState = .error(error)
                 // Deliberately NOT yielded to the internal event stream (#486): this
                 // catch recurses once per failed reconnect attempt, so yielding here
                 // would emit one StreamErrorEvent PER attempt and over-count failures

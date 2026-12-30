@@ -882,7 +882,7 @@ struct MP3StreamerStaleHTTPErrorTests {
     }
 
     /// The non-vacuity control for the test above: the identical `.error`
-    /// delivered while `.playing` must still move state to `.error` and still
+    /// delivered while `.playing` must still move state to `.reconnecting` and still
     /// increase `connectCallCount`. Without this, dropping every HTTP `.error`
     /// on the floor would also pass the stale test.
     @Test("An HTTP error delivered while playing still arms a reconnect")
@@ -915,7 +915,7 @@ struct MP3StreamerStaleHTTPErrorTests {
         // Make the reconnect attempt fail rather than succeed. A successful
         // reconnect both resets backoffTimer (racing numberOfAttempts back to
         // 0 right after arming) and moves streamingState straight back past
-        // .error to .buffering/.playing, either of which would make the
+        // .reconnecting to .buffering/.playing, either of which would make the
         // assertions below flaky depending on exactly when they sample.
         mockHTTP.shouldSucceed = false
 
@@ -925,12 +925,8 @@ struct MP3StreamerStaleHTTPErrorTests {
         #expect(streamer.backoffTimer.numberOfAttempts > 0,
                 "an HTTP error delivered during live playback did not arm the reconnect backoff ramp")
 
-        if case .error = streamer.streamingState {
-            // Expected: the live error clobbers .playing to .error while the
-            // reconnect ramp is in flight.
-        } else {
-            Issue.record("expected .error state after a live HTTP error but got \(streamer.streamingState)")
-        }
+        #expect(streamer.streamingState == .reconnecting,
+                "a live HTTP error did not move the streamer into the reconnect ramp")
 
         await pollUntil { mockHTTP.connectCallCount > connectCountBeforeError }
         #expect(mockHTTP.connectCallCount > connectCountBeforeError,
