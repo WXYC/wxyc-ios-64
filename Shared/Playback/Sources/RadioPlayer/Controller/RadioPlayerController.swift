@@ -420,7 +420,9 @@ public final class RadioPlayerController: PlaybackController {
     /// closures this replaced, just narrowed to the `Playback` package rather
     /// than exposed as an anonymous closure pair.
     package var wasPlayingBeforeRouteDisconnect = false
-    private var playbackIntended = false
+    /// The getter is `package` so `PlaybackInterruptionRouteHandler` can read it
+    /// through `PlaybackInterruptionContext`.
+    package private(set) var playbackIntended = false
     /// Stable per-listen identifier (#665), generated at the play intent
     /// alongside `playbackTimer` and threaded onto every playback analytics
     /// event so one continuous listen can be reconstructed from the event
@@ -801,7 +803,7 @@ private extension RadioPlayerController {
 
 #if os(iOS) || os(tvOS)
 extension RadioPlayerController: PlaybackInterruptionContext {
-    /// `isPlaying`, `sessionID`, `wasPlayingBeforeRouteDisconnect`,
+    /// `playbackIntended`, `sessionID`, `wasPlayingBeforeRouteDisconnect`,
     /// `tearDown(reason:)`, and `play(reason:)` are satisfied by the members
     /// declared above (the first three widened from `private` to `package`
     /// so `PlaybackInterruptionRouteHandler` can read/write them through this
@@ -810,5 +812,9 @@ extension RadioPlayerController: PlaybackInterruptionContext {
     /// inline from `playbackTimer` — so it's added here, package-scoped,
     /// purely for this conformance.
     package var playbackDuration: TimeInterval { playbackTimer.duration() }
+
+    /// Always false: `play(reason:)` drops the request when the session won't activate,
+    /// rather than deferring it.
+    package var isStartAwaitingSessionActivation: Bool { false }
 }
 #endif

@@ -15,6 +15,7 @@
 import Testing
 import Foundation
 import PlaybackTestUtilities
+import AVFoundation
 import AnalyticsTesting
 import Analytics
 import Core
@@ -34,6 +35,7 @@ struct StreamOutageControllerIntegrationTests {
         let mockHTTP = MockHTTPStreamClient()
         let analytics = MockStructuredAnalytics()
         let gate = StartupWatchdogGate()
+        let notificationCenter = NotificationCenter()
         let mockPlayer = MockAudioEnginePlayer()
         let streamer: MP3Streamer
         let controller: AudioPlayerController
@@ -63,7 +65,7 @@ struct StreamOutageControllerIntegrationTests {
                 player: streamer,
                 audioSession: MockAudioSession(),
                 remoteCommandCenter: MockRemoteCommandCenter(),
-                notificationCenter: NotificationCenter(),
+                notificationCenter: notificationCenter,
                 analytics: analytics,
                 backoffTimer: controllerBackoff,
                 reachability: reachability,
@@ -82,6 +84,14 @@ struct StreamOutageControllerIntegrationTests {
         func loseConnection(serverCloses: Bool) {
             mockHTTP.asyncError = HTTPStreamError.timeout
             mockHTTP.yield(serverCloses ? .disconnected : .error(HTTPStreamError.timeout))
+        }
+
+        func postRouteChange(_ reason: AVAudioSession.RouteChangeReason) {
+            notificationCenter.post(
+                name: AVAudioSession.routeChangeNotification,
+                object: nil,
+                userInfo: [AVAudioSessionRouteChangeReasonKey: NSNumber(value: reason.rawValue)]
+            )
         }
 
         func tearDown() {
@@ -209,6 +219,25 @@ struct StreamOutageControllerIntegrationTests {
         fixture.controller.toggle(reason: .test)
         #expect(!fixture.controller.isPlaybackRequested, "A tap during a reconnect must cancel it")
         #expect(fixture.streamer.streamingState == .idle)
+    }
+
+    @Test("Unplugging headphones between reconnect attempts stops the stream, and replugging resumes it")
+    func unplugDuringBackoffWaitStopsTheStream() async throws {
+        let fixture = try Fixture(streamerBackoffWait: 600)
+        defer { fixture.tearDown() }
+        try await fixture.playUntilPlaying()
+        fixture.loseConnection(serverCloses: false)
+        await pollUntil { fixture.streamer.backoffTimer.numberOfAttempts == 2 }
+        try #require(fixture.streamer.streamingState == .reconnecting)
+
+        fixture.postRouteChange(.oldDeviceUnavailable)
+        await pollUntil({ fixture.streamer.streamingState == .idle }, timeout: .seconds(2))
+        try #require(fixture.streamer.streamingState == .idle, "The stream was left to come back on the speaker")
+
+        fixture.mockHTTP.asyncError = nil
+        fixture.postRouteChange(.newDeviceAvailable)
+        await pollUntil { fixture.controller.isPlaying }
+        #expect(fixture.controller.isPlaying)
     }
 }
 

@@ -34,7 +34,7 @@ import Foundation
 /// `inout`, since this type's own methods run later, asynchronously, from a
 /// stored notification-observer closure rather than a direct synchronous call.
 ///
-/// The seven state accessors above (mandatory, no divergence between
+/// The state accessors above (mandatory, no divergence between
 /// controllers) move behind `context: PlaybackInterruptionContext` (#804),
 /// holding it `weak` for the same reason every accessor closure captured its
 /// controller `[weak self]` before: this handler is owned by the controller
@@ -51,8 +51,8 @@ public final class PlaybackInterruptionRouteHandler {
     private let onRouteChangeReceived: (AVAudioSession.RouteChangeReason) -> Void
     private let onRouteChangeRestartFallback: () -> Void
 
-    /// Whether playback was active immediately before the current interruption
-    /// began, so `.ended` knows whether a resume is warranted. Scoped entirely
+    /// Whether the current interruption stopped requested playback, so `.ended`
+    /// knows whether a resume is warranted. Scoped entirely
     /// to this handler — neither controller reads it outside interruption
     /// handling — and reset to `false` at the end of every `.ended` case.
     private var wasPlayingBeforeInterruption = false
@@ -62,12 +62,12 @@ public final class PlaybackInterruptionRouteHandler {
 
     /// - Parameters:
     ///   - notificationCenter: Observed for `InterruptionMessage` and `RouteChangeMessage`.
-    ///   - context: The mandatory, non-divergent state accessors (`isPlaying`, `sessionID`, `playbackDuration`, `wasPlayingBeforeRouteDisconnect`, `tearDown(reason:)`, `play(reason:)`) — held weakly, since this handler is owned by the same controller it reads from.
+    ///   - context: The mandatory, non-divergent state accessors (`playbackIntended`, `isStartAwaitingSessionActivation`, `sessionID`, `playbackDuration`, `wasPlayingBeforeRouteDisconnect`, `tearDown(reason:)`, `play(reason:)`) — held weakly, since this handler is owned by the same controller it reads from.
     ///   - analytics: Sink for the shared `PlaybackStoppedEvent` capture.
     ///   - onInterruptionReceived: Fired with the raw interruption type before the switch — e.g. for logging. Default no-op.
-    ///   - onInterruptionWillStopForPlayback: Fired immediately before the shared `PlaybackStoppedEvent` capture on a `.began` that is actually stopping active playback — e.g. Radio's `InterruptionEvent` capture. Default no-op.
-    ///   - onInterruptionBeganHandled: Fired unconditionally at the end of `.began` handling, whether or not playback was active — e.g. Radio's `.interrupted` state transition. Default no-op.
-    ///   - onInterruptionEndedWithoutResume: Fired on `.ended` when no resume is warranted (no `.shouldResume`, or nothing was playing before the interruption) — e.g. Audio's deferred-session-activation reactivation. Default no-op.
+    ///   - onInterruptionWillStopForPlayback: Fired immediately before the shared `PlaybackStoppedEvent` capture on a `.began` that is actually stopping requested playback — e.g. Radio's `InterruptionEvent` capture. Default no-op.
+    ///   - onInterruptionBeganHandled: Fired unconditionally at the end of `.began` handling, whether or not playback was requested — e.g. Radio's `.interrupted` state transition. Default no-op.
+    ///   - onInterruptionEndedWithoutResume: Fired on `.ended` when no resume is warranted (no `.shouldResume`, or the interruption stopped nothing) — e.g. Audio's deferred-session-activation reactivation. Default no-op.
     ///   - onRouteChangeReceived: Fired with the raw route-change reason before the switch — e.g. for logging. Default no-op.
     ///   - onRouteChangeRestartFallback: Fired for `.newDeviceAvailable` when no route-disconnect resume is warranted, and for every other route-change reason — e.g. Radio's "restart if still intended but the player already stopped" recovery. Default no-op. These were two distinct arms before extraction, deliberately collapsed onto one hook: Radio ran a byte-identical recovery in both, and Audio left both empty (its `default:` was an explicit `break`, on the grounds that `AudioEnginePlayer` restarts its own engine on configuration changes). The collapse is lossy for anyone wiring this hook on a controller that wants recovery **only** on a reconnect — it would also fire on `.categoryChange`, `.routeConfigurationChange`, `.override`, and `.wakeFromSleep`, which are frequent. Split it into two hooks at that point rather than accepting the wider firing.
     package init(
@@ -132,8 +132,13 @@ public final class PlaybackInterruptionRouteHandler {
 
         switch message.type {
         case .began:
-            wasPlayingBeforeInterruption = context?.isPlaying ?? false
-            if context?.isPlaying ?? false {
+            // A start still waiting for the audio session is left standing: it has made
+            // no sound, and `.ended` starts it through `onInterruptionEndedWithoutResume`
+            // whether or not the system suggests resuming.
+            wasPlayingBeforeInterruption = context.map {
+                $0.playbackIntended && !$0.isStartAwaitingSessionActivation
+            } ?? false
+            if wasPlayingBeforeInterruption {
                 onInterruptionWillStopForPlayback()
                 analytics.capture(PlaybackStoppedEvent(
                     reason: PlaybackReason.interruptionBegan.rawValue,
@@ -163,8 +168,9 @@ public final class PlaybackInterruptionRouteHandler {
 
         switch message.reason {
         case .oldDeviceUnavailable:
-            // Headphones unplugged - stop playback per Apple HIG.
-            let wasPlaying = context?.isPlaying ?? false
+            // Headphones unplugged - stop playback per Apple HIG. That includes a start
+            // or reconnect still under way, which would otherwise finish on the speaker.
+            let wasPlaying = context?.playbackIntended ?? false
             context?.wasPlayingBeforeRouteDisconnect = wasPlaying
             if wasPlaying {
                 analytics.capture(PlaybackStoppedEvent(
