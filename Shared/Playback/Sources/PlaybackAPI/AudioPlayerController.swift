@@ -722,24 +722,31 @@ public final class AudioPlayerController {
     /// Runs `action` unless this is the second delivery of a press already
     /// handled, which must change nothing and record no event.
     ///
-    /// Only an action that changed what the listener asked for claims the press.
-    /// A remote pause while already stopped does nothing, so the view's toggle
-    /// after it still has to work.
-    private func handlePress(via path: PlayPausePressGate.Path, _ action: () -> Void) {
+    /// - Parameter claimsPress: Whether `action` does something the listener could
+    ///   notice. One that does not, such as a remote pause with nothing to stop,
+    ///   leaves the press to the view's toggle. A toggle always does something.
+    private func handlePress(via path: PlayPausePressGate.Path, claimsPress: Bool = true, _ action: () -> Void) {
         guard !pressGate.isSecondDelivery(via: path) else {
             Log(.info, category: .playback, "Ignored a second delivery of one Play/Pause press (\(path))")
             return
         }
-        let wasRequested = isPlaybackRequested
+        let wasStarting = isPlaybackRequested && state != .playing
         action()
-        guard isPlaybackRequested != wasRequested else { return }
-        pressGate.recordPress(via: path)
+        guard claimsPress else { return }
+        pressGate.recordPress(via: path, cancelledStart: wasStarting && !isPlaybackRequested)
     }
 
     /// The bodies of the remote command centre's play and toggle targets, named
     /// for the same reason as `handleRemotePauseCommand()`.
     package func handleRemotePlayCommand() {
-        handlePress(via: .remoteCommand) { play(reason: .remotePlayCommand) }
+        if pressGate.remotePlayRestoresStart {
+            play(reason: .remotePlayCommand)
+            pressGate.recordPress(via: .view)
+            return
+        }
+        // `state`, not `isPlaying`: a stalled player can go on reporting `.playing`,
+        // and there a play does restart it.
+        handlePress(via: .remoteCommand, claimsPress: state != .playing) { play(reason: .remotePlayCommand) }
     }
 
     package func handleRemoteToggleCommand() {
@@ -801,7 +808,7 @@ public final class AudioPlayerController {
     /// exercising the real lock-screen path rather than an approximation of it.
     /// Mirrors `RadioPlayerController.remotePauseOrStopCommand(_:)`.
     package func handleRemotePauseCommand() {
-        handlePress(via: .remoteCommand) { stop(reason: .remotePauseCommand) }
+        handlePress(via: .remoteCommand, claimsPress: hasPlaybackToTearDown) { stop(reason: .remotePauseCommand) }
     }
 
     /// Start playback
