@@ -31,6 +31,15 @@ public final class MockHTTPStreamClient: @preconcurrency HTTPStreamClientProtoco
     /// Error to throw if shouldSucceed is false
     public var errorToThrow: Error = HTTPStreamError.connectionFailed
 
+    /// If set, connect() returns normally and the connection then fails with this error
+    /// on `eventStream`. This is how the production client reports every failure:
+    /// `HTTPStreamClient.connect()` only starts a `URLSessionDataTask` and never throws.
+    public var asyncError: (any Error)?
+
+    /// Called on each connect(), before it does anything. Lets a test act while a connect
+    /// is in flight, or change how this attempt will turn out.
+    public var onConnect: (@MainActor () -> Void)?
+
     /// Track whether connect was called
     public private(set) var connectCallCount = 0
 
@@ -57,9 +66,17 @@ public final class MockHTTPStreamClient: @preconcurrency HTTPStreamClientProtoco
 
     public func connect() async throws {
         connectCallCount += 1
+        onConnect?()
 
         guard shouldSucceed else {
             throw errorToThrow
+        }
+
+        if let asyncError {
+            Task { [continuation] in
+                continuation.yield(.error(asyncError))
+            }
+            return
         }
 
         // Simulate a slow/in-flight connection for one call, if requested. If the

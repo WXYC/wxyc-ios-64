@@ -424,7 +424,7 @@ public final class MP3Streamer {
             // settled back to .connecting, immediately before connecting.
             armStartupWatchdog()
             do {
-                try await httpClient.connect()
+                try await connectUnlessStopped()
                 // State will transition to buffering as data arrives
             } catch {
                 Log(.error, category: .playback, "Connection failed: \(error)")
@@ -461,6 +461,19 @@ public final class MP3Streamer {
         // The session is over; the next play() starts a fresh first-audio window.
         hasEmittedFirstAudio = false
         resetOfflineParkTracking()
+    }
+
+    /// Connects, then disconnects again if `stop()` ran while the connect was in flight.
+    ///
+    /// `connect()` does not run on the main actor, so its request can start after
+    /// `stop()` has already disconnected. An idle streamer drops that connection's events
+    /// (see `handleHTTPEvent(_:)`), and the next `stop()` has nothing to tear down (#937),
+    /// so nothing else would close it.
+    private func connectUnlessStopped() async throws {
+        try await httpClient.connect()
+        if streamingState == .idle {
+            httpClient.disconnect()
+        }
     }
 
     /// Tears down the active stream I/O — disconnects HTTP, stops the audio engine,
@@ -509,11 +522,24 @@ public final class MP3Streamer {
     // MARK: - Event Handlers
 
     private func handleHTTPEvent(_ event: HTTPStreamEvent) async {
+        // `stop()` cannot retract events the client has already queued, so a stopped
+        // streamer still receives them. They belong to the session that ended: acting on
+        // a queued `.connected` would restart buffering, and the `.disconnected` queued
+        // behind it by `stop()` itself would then look like a lost connection and
+        // reconnect (#1254). A connection that opens after `stop()` is closed by
+        // `connectUnlessStopped()`.
+        guard streamingState != .idle else { return }
+
         switch event {
         case .connected:
             Log(.info, category: .playback, "HTTP connected, starting buffering")
             // Whatever park the task was in has resolved into a real connection.
             resetOfflineParkTracking()
+            // The server's response is the first evidence that an attempt worked.
+            // `connect()` returning is not: it only starts the request, so resetting there
+            // would restart the ramp on every attempt. Whether the reset should wait
+            // longer still, for audio to play, is open in #1134.
+            backoffTimer.reset()
             streamingState = .buffering(bufferedCount: 0, requiredCount: configuration.minimumBuffersBeforePlayback)
 
         case .data(let data):
@@ -561,18 +587,6 @@ public final class MP3Streamer {
             // .reconnecting is a live, meaningful connect failure — the
             // ordinary connect-failure path — not a stale event, and must
             // still drive the backoff ramp.
-            //
-            // This gate stays on the .error arm only. It is tempting to
-            // "complete the symmetry" onto .connected too, but .connected's
-            // unconditional un-idling (above) is load-bearing for #937's
-            // stop() guard: a post-stop .connected moves streamingState off
-            // .idle, so the next stop() still runs resetStreamIO() and still
-            // calls httpClient.disconnect(). Gating .connected the same way
-            // would leave a genuinely-connected-but-ignored client with no
-            // future stop() ever disconnecting it — a real leaked connection
-            // traded for today's harmless churn. If .connected or .data need
-            // the same treatment, that's a follow-up ticket with an explicit
-            // disconnect paired to the ignored-connect path, not this one.
             switch streamingState {
             case .playing, .buffering, .stalled, .connecting, .reconnecting:
                 streamingState = .error(error)
@@ -590,6 +604,9 @@ public final class MP3Streamer {
     }
 
     private func handlePlayerEvent(_ event: AudioPlayerEvent) async {
+        // Same reasoning as `handleHTTPEvent(_:)`: these were queued before `stop()`.
+        guard streamingState != .idle else { return }
+
         switch event {
         case .started:
             Log(.debug, category: .playback, "Audio engine started")
@@ -701,8 +718,8 @@ public final class MP3Streamer {
     // MARK: - Startup Watchdog
 
     /// Arms a one-shot deadline spanning a fresh connect attempt through reaching
-    /// `.playing`. If the deadline elapses while still `.connecting`/`.buffering`
-    /// — i.e. the stream connected but starved before playback began — the
+    /// `.playing`. If the deadline elapses while still `.connecting`, `.reconnecting`
+    /// or `.buffering` — i.e. the stream connected but starved before playback began — the
     /// streamer escalates instead of hanging in a perpetual loading state.
     /// See Sentry IOS-31 ("Playback not starting").
     private func armStartupWatchdog() {
@@ -744,7 +761,7 @@ public final class MP3Streamer {
     private func handleStartupTimeout() {
         startupWatchdogTask = nil
         switch streamingState {
-        case .connecting, .buffering:
+        case .connecting, .reconnecting, .buffering:
             if isWaitingForConnectivity {
                 Log(.info, category: .playback, "Startup watchdog fired while waiting for connectivity; deferring so the parked task can self-resume")
                 offlineParkReArmCount += 1
@@ -824,11 +841,14 @@ public final class MP3Streamer {
             // the .playing transition disarms it on a successful reconnect.
             armStartupWatchdog()
 
+            // The attempt is now live, so its outcome has to count. Left in the previous
+            // attempt's `.error`, this one's failure would be dropped as stale and its
+            // startup timeout ignored, ending the ramp here (#1254).
+            streamingState = .reconnecting
+
             do {
-                try await httpClient.connect()
-                // Reset backoff on successful connection
-                Log(.info, category: .playback, "Reconnect successful")
-                backoffTimer.reset()
+                // Success is reported by the `.connected` event, not by this returning.
+                try await connectUnlessStopped()
             } catch {
                 Log(.warning, category: .playback, "Reconnect failed: \(error)")
                 streamingState = .error(error)
