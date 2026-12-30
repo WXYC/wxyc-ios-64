@@ -2,9 +2,9 @@
 //  ErrorReporter.swift
 //  Logger
 //
-//  Protocol for unified error reporting across logging, analytics, and crash
-//  tracking backends. Concrete implementations live where their SDKs are
-//  available (e.g., Analytics for PostHog, app level for Sentry).
+//  Protocol for unified error reporting across logging and analytics.
+//  Concrete implementations live where their SDK is available (Analytics, and
+//  the iOS app target).
 //
 //  Created by Jake Bromberg on 03/02/26.
 //  Copyright © 2026 WXYC. All rights reserved.
@@ -13,7 +13,7 @@
 import Foundation
 
 /// A single entry point for reporting errors to all configured backends
-/// (local logging, PostHog, Sentry, etc.).
+/// (local logging and PostHog).
 ///
 /// Implementations must be thread-safe and ``Sendable``.
 public protocol ErrorReporter: Sendable {

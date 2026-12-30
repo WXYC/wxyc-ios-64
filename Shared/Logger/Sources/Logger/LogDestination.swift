@@ -3,7 +3,7 @@
 //  Logger
 //
 //  Protocol for receiving log messages, enabling external integrations
-//  (e.g., Sentry breadcrumbs) without adding SDK dependencies to Logger.
+//  (e.g., PostHog Logs) without adding SDK dependencies to Logger.
 //
 //  Created by Jake Bromberg on 03/02/26.
 //  Copyright © 2026 WXYC. All rights reserved.

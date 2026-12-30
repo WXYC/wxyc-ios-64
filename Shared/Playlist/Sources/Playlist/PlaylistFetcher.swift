@@ -163,7 +163,7 @@ public final class PlaylistFetcher: PlaylistFetcherProtocol, @unchecked Sendable
             // `CancellationError`) when a fetch is torn down — e.g. a service
             // teardown cancelling the poll loop mid-flight — and it can surface without the
             // task's `isCancelled` flag being set. Cancellation is normal teardown:
-            // don't report it to the error reporter (Sentry) and don't count it as
+            // don't report it to the error reporter and don't count it as
             // a failure in the rollout metric.
             if isCancellation(error) || Task.isCancelled {
                 return .failure(error)

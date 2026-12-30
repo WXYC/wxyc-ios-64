@@ -62,7 +62,7 @@ extension HTTPURLResponse {
 /// Replaces the bare `URLError(.badServerResponse)` previously thrown by
 /// ``HTTPURLResponse/validateSuccessStatus()`` for every non-2xx status —
 /// that case carries no payload, so a 401 and a 503 were indistinguishable
-/// in logs and Sentry breadcrumbs (both printed as `-1011 "(null)"`).
+/// in logs (both printed as `-1011 "(null)"`).
 /// Carrying `statusCode` lets callers branch on the real status (e.g. a 401
 /// triggering a reauthenticate-and-retry) and lets diagnostics show what
 /// actually happened.
@@ -111,8 +111,8 @@ public struct HTTPStatusError: Error, Equatable {
 
 /// Diagnostics-sink bridging: without these conformances, the NSError bridge
 /// collapses every status to `code 1` with a generic message — which is what
-/// PostHog's `ErrorEvent` (`nsError.code`/`nsError.domain`) and Sentry event
-/// titles record, re-creating the very 401-vs-503 blindness this type exists
+/// PostHog's `ErrorEvent` (`nsError.code`/`nsError.domain`) and `$exception`
+/// record, re-creating the very 401-vs-503 blindness this type exists
 /// to fix. `errorCode` carries the HTTP status so those sinks can group and
 /// filter on it.
 extension HTTPStatusError: CustomNSError, LocalizedError {

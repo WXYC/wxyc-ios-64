@@ -7,7 +7,7 @@
 //  `.error` internal event, throttled per failure kind. Before issue #1036 that
 //  stream had no consumer at all, so a failed `AudioFileStreamOpen`, a failed
 //  converter creation and a failed PCM allocation were silent in the field — no
-//  Sentry event, no PostHog event, no `StreamErrorEvent`.
+//  PostHog exception, no `StreamErrorEvent`.
 //
 //  Companion to `MP3StreamerErrorEventTests`, which covers the streamer's own
 //  failure paths (#486); this file covers the decoder's, which that issue did
@@ -222,7 +222,7 @@ struct MP3StreamerDecoderErrorForwardingTests {
         #expect(converter.contains("-50"), "the OSStatus must survive into the description")
 
         // The three AudioFileStream failures must be distinguishable from one another;
-        // sharing a description would make them unattributable in Sentry.
+        // sharing a description would make them unattributable in PostHog.
         let open = MP3DecoderError.audioFileStreamOpenFailed(-39).localizedDescription
         let parse = MP3DecoderError.audioFileStreamParseFailed(-39).localizedDescription
         let property = MP3DecoderError.audioFileStreamPropertyReadFailed(-39).localizedDescription
@@ -235,7 +235,7 @@ struct MP3StreamerDecoderErrorForwardingTests {
         #expect(!converter.contains("The operation couldn"))
     }
 
-    /// This description reaches Sentry as part of the grouping key and PostHog as a
+    /// This description reaches PostHog as part of the issue grouping key and as a
     /// property value, and `backlogOverflow` is the one case whose payload is unbounded.
     /// Interpolating the byte or packet counts would fragment one issue into one issue per
     /// drop and give the PostHog property unbounded cardinality — defeating the geometric

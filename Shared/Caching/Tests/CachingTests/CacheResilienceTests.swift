@@ -108,7 +108,7 @@ struct CacheMigrationManagerPurgeTests {
     func purgeFilesContract() throws {
         // Given: a purge root mixing DiskCache entries, pre-xattr-era legacy files,
         // an in-flight temp, and foreign subdirectories — the Library/Caches roots
-        // are shared with Sentry's envelope queue and NSURLCache among others.
+        // are shared with the pending crash report and NSURLCache among others.
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("purge-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -137,10 +137,10 @@ struct CacheMigrationManagerPurgeTests {
         try Data("Y".utf8).write(to: nestedTagged)
         DiskCache.writeMetadataAttribute(metadata, to: nestedTagged)
 
-        let foreignSubdir = root.appendingPathComponent("io.sentry", isDirectory: true)
+        let foreignSubdir = root.appendingPathComponent("com.plausiblelabs.crashreporter.data", isDirectory: true)
         try FileManager.default.createDirectory(at: foreignSubdir, withIntermediateDirectories: true)
-        let envelope = foreignSubdir.appendingPathComponent("envelope-1")
-        try Data("crash report".utf8).write(to: envelope)
+        let crashReport = foreignSubdir.appendingPathComponent("live_report.plcrash")
+        try Data("crash report".utf8).write(to: crashReport)
 
         // When
         CacheMigrationManager.purgeFiles(in: root)
@@ -157,8 +157,8 @@ struct CacheMigrationManagerPurgeTests {
                 "An in-flight temp must be spared — the init sweep owns stale-temp cleanup")
         #expect(!FileManager.default.fileExists(atPath: nestedTagged.path),
                 "Tagged entry inside a cache subdirectory should be deleted")
-        #expect(FileManager.default.fileExists(atPath: envelope.path),
-                "Foreign subdirectory contents (e.g. Sentry envelopes) must survive")
+        #expect(FileManager.default.fileExists(atPath: crashReport.path),
+                "Foreign subdirectory contents (e.g. a pending crash report) must survive")
         #expect(FileManager.default.fileExists(atPath: cacheSubdir.path),
                 "Directory nodes should be preserved so DiskCache(subdirectory:) keeps working")
         #expect(FileManager.default.fileExists(atPath: foreignSubdir.path))

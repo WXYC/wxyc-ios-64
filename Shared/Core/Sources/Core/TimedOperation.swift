@@ -23,8 +23,8 @@ import Logger
 ///   elapsed duration, and *not* sent to the error reporter. Cancellation is
 ///   usually routine teardown, but it is never nothing: it leaves the caller
 ///   holding `fallback`, which on a metadata read means a visibly degraded
-///   card. The log line makes that visible and queryable (the app forwards
-///   `.warning` and above to Sentry Logs) without minting an error event.
+///   card. The log line makes that visible and queryable (the iOS app forwards
+///   `.warning` and above to PostHog Logs) without minting an error event.
 /// - **Anything else** — reported to the error reporter with the elapsed
 ///   duration.
 ///
@@ -81,8 +81,8 @@ public func timedOperation<T: Sendable>(
         // app suspension, which is neither a failure nor rare.
         //
         // So: no origin classification, and no error report. A `.warning` log
-        // carries the context and duration, which the app forwards to Sentry
-        // Logs — queryable and correlatable, without the alerting weight and
+        // carries the context and duration, which the iOS app forwards to
+        // PostHog Logs — queryable and correlatable, without the alerting weight and
         // issue-grouping of an event. If cancellations ever need to be actioned
         // rather than merely observed, that is a decision to make against this
         // data, not a guess to bake into the classifier.
@@ -91,11 +91,8 @@ public func timedOperation<T: Sendable>(
         // identical to the error report's: this fires on routine teardown too —
         // a card dismissed mid-fetch, a `.task` cancelled by a scroll, iOS
         // tearing down in-flight requests on suspension. The distinction is the
-        // instrument, not the volume. It also costs nothing incremental against
-        // the Logs quota: the `.info` "starting" line above already emitted for
-        // this same call, and `SentryLogsDestination` forwards `.info` and up,
-        // so every operation that can reach this arm has already paid for a log
-        // line. What would have been new is an *issue* per teardown.
+        // instrument, not the volume: one log line per teardown, not one
+        // *issue* per teardown.
         Log(.warning, category: category, "\(context): cancelled after \(timer.duration())s")
         return fallback
     } catch {
