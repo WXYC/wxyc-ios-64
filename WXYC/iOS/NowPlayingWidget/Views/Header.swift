@@ -11,34 +11,38 @@
 import SwiftUI
 
 struct Header: View {
+    static let artSize: CGFloat = 100
+
     var entry: NowPlayingTimelineEntry
 
     var body: some View {
+        let limits = entry.lineLimits
+
         HStack(alignment: .center) {
             if let artwork = entry.artwork {
                 artwork
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .cornerRadius(10)
-                    .frame(width: 100, height: 100)
+                    .clipShape(.rect(cornerRadius: 10))
+                    .frame(width: Self.artSize, height: Self.artSize)
             } else {
                 Image.logo
-                    .frame(width: 100, height: 100, alignment: .leading)
+                    .frame(width: Self.artSize, height: Self.artSize, alignment: .leading)
             }
 
-            VStack(alignment: .leading) {
+            VStack(alignment: .leading, spacing: 6) {
                 SongInfoColumn(
                     song: entry,
                     leadingField: .artistName,
                     leadingFont: .headline,
                     trailingFont: .subheadline,
-                    leadingLineLimit: 1,
-                    trailingLineLimit: 1,
-                    spacing: nil
+                    leadingLineLimit: limits.leading,
+                    trailingLineLimit: limits.trailing,
+                    spacing: 2
                 ) { EmptyView() }
 
                 PlayButton()
-                    .frame(alignment: .bottom)
+                    .layoutPriority(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

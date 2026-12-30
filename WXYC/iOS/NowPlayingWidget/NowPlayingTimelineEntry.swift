@@ -82,8 +82,50 @@ struct NowPlayingTimelineEntry: TimelineEntry {
         self.recentsLabel = recentsLabel
     }
 
+    /// Text wrapping budgets for a timeline entry's widget family and layout.
+    /// Small widgets stay compact; Medium and larger widgets wrap lines while
+    /// reserving vertical room so `PlayButton` never clips.
+    struct LineLimits: Sendable, Equatable {
+        let leading: Int
+        let trailing: Int
+        let supporting: Int
+        let context: Int
+    }
+
     /// The line under the program and person: the role label with a who's-on entry, otherwise the program's tagline.
     var supportingLine: String? { roleLabel ?? headline?.tagline }
+
+    /// Wrapping limits tuned to `family` and what lines this entry renders alongside `PlayButton`.
+    var lineLimits: LineLimits {
+        switch family {
+        case .systemSmall:
+            if programLeads {
+                LineLimits(leading: 2, trailing: 1, supporting: 1, context: 1)
+            } else {
+                LineLimits(leading: 1, trailing: 1, supporting: 1, context: 1)
+            }
+        case .systemMedium:
+            if programLeads {
+                LineLimits(leading: 2, trailing: supportingLine == nil ? 2 : 1, supporting: 1, context: 1)
+            } else if headline != nil {
+                LineLimits(leading: 1, trailing: 1, supporting: 1, context: 2)
+            } else if guestLine != nil {
+                LineLimits(leading: 2, trailing: 1, supporting: 1, context: 1)
+            } else if songTitle.isEmpty {
+                LineLimits(leading: 3, trailing: 1, supporting: 1, context: 1)
+            } else {
+                LineLimits(leading: 2, trailing: 2, supporting: 1, context: 1)
+            }
+        default:
+            if programLeads {
+                LineLimits(leading: 2, trailing: supportingLine == nil ? 2 : 1, supporting: 2, context: 1)
+            } else if songTitle.isEmpty {
+                LineLimits(leading: 3, trailing: 1, supporting: 1, context: 1)
+            } else {
+                LineLimits(leading: 2, trailing: 2, supporting: 1, context: 1)
+            }
+        }
+    }
 
     static func placeholder(family: WidgetFamily) -> Self {
         NowPlayingTimelineEntry(
@@ -95,15 +137,17 @@ struct NowPlayingTimelineEntry: TimelineEntry {
     
     static let defaultRecentsLabel = "Recently Played"
 
-    /// The station line the widget shows when it has no song to name.
-    private static let stationLineText = "Tune in to WXYC 89.3 FM"
-
     /// Creates an entry for when no song leads (automation, or a show with no song yet) but
-    /// recents exist: the station line takes the bold lead line and the recents follow it.
-    static func stationLine(recentItems: [NowPlayingItem], family: WidgetFamily) -> Self {
+    /// recents exist: `line.title` takes the bold lead line over `line.subtitle` (for example,
+    /// `"Auto DJ"` over `"WXYC 89.3 FM"`), and the recents follow it.
+    static func stationLine(
+        _ line: WidgetStationLine = WidgetStationLine(title: Playlist.stationName, subtitle: ""),
+        recentItems: [NowPlayingItem],
+        family: WidgetFamily
+    ) -> Self {
         NowPlayingTimelineEntry(
-            artist: stationLineText,
-            songTitle: "",
+            artist: line.title,
+            songTitle: line.subtitle,
             artwork: nil,
             recentItems: recentItems,
             family: family
@@ -128,7 +172,7 @@ struct NowPlayingTimelineEntry: TimelineEntry {
     static func emptyState(family: WidgetFamily) -> Self {
         NowPlayingTimelineEntry(
             artist: "No Data Available",
-            songTitle: stationLineText,
+            songTitle: Playlist.stationName,
             artwork: nil,
             recentItems: [],
             family: family

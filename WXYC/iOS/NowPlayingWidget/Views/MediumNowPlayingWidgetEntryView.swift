@@ -16,6 +16,8 @@ struct MediumNowPlayingWidgetEntryView: NowPlayingWidgetEntryView {
     var entry: NowPlayingTimelineEntry
     
     var body: some View {
+        let limits = entry.lineLimits
+
         ZStack(alignment: .leading) {
             background
             
@@ -24,48 +26,58 @@ struct MediumNowPlayingWidgetEntryView: NowPlayingWidgetEntryView {
                     ProgramArtwork(entry: entry, size: 90)
                 } else {
                     self.artwork
-                        .cornerRadius(10)
+                        .clipShape(.rect(cornerRadius: 10))
                         .aspectRatio(contentMode: .fit)
                 }
 
-                VStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 6) {
                     if entry.programLeads, let headline = entry.headline {
-                        Text(headline.program.name)
-                            .font(.headline)
-                            .lineLimit(2)
-                        Text(headline.person)
-                            .font(.subheadline)
-                            .lineLimit(1)
-                        if let supporting = entry.supportingLine {
-                            Text(supporting)
-                                .font(.caption)
-                                .lineLimit(2)
-                        }
-                    } else {
-                        if let headline = entry.headline {
-                            // The program line: an 18-point tile above the artist while one of its songs is current.
-                            HStack(spacing: 4) {
-                                ProgramArtwork(entry: entry, size: 18)
-                                Text(headline.program.name).font(.caption).lineLimit(2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(headline.program.name)
+                                .font(.headline)
+                                .lineLimit(limits.leading)
+                            Text(headline.person)
+                                .font(.subheadline)
+                                .lineLimit(limits.trailing)
+                            if let supporting = entry.supportingLine {
+                                Text(supporting)
+                                    .font(.caption)
+                                    .lineLimit(limits.supporting)
                             }
                         }
-                        if let guestLine = entry.guestLine {
-                            Text(guestLine).font(.caption).lineLimit(1)
+                    } else {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let headline = entry.headline {
+                                // The program line: an 18-point tile above the artist while one of its songs is current.
+                                HStack(spacing: 4) {
+                                    ProgramArtwork(entry: entry, size: 18)
+                                    Text(headline.program.name)
+                                        .font(.caption)
+                                        .lineLimit(limits.context)
+                                }
+                            }
+                            if let guestLine = entry.guestLine {
+                                Text(guestLine)
+                                    .font(.caption)
+                                    .lineLimit(limits.context)
+                            }
+                            SongInfoColumn(
+                                song: entry,
+                                leadingField: .artistName,
+                                leadingFont: .headline,
+                                trailingFont: .subheadline,
+                                leadingLineLimit: limits.leading,
+                                trailingLineLimit: limits.trailing,
+                                spacing: 2
+                            ) { EmptyView() }
                         }
-                        SongInfoColumn(
-                            song: entry,
-                            leadingField: .artistName,
-                            leadingFont: .headline,
-                            trailingFont: .subheadline,
-                            leadingLineLimit: 1,
-                            trailingLineLimit: 1,
-                            spacing: nil
-                        ) { EmptyView() }
                     }
 
                     PlayButton()
+                        .layoutPriority(1)
                 }
                 .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .safeAreaPadding()

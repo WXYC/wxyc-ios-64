@@ -27,8 +27,8 @@ struct LargeNowPlayingWidgetEntryView: NowPlayingWidgetEntryView {
         ZStack(alignment: .top) {
             background
             
-            VStack(alignment: .leading, spacing: 10) {
-                Spacer()
+            VStack(alignment: .leading, spacing: 8) {
+                Spacer(minLength: 0)
 
                 if entry.programLeads, let headline = entry.headline {
                     programHero(headline)
@@ -37,7 +37,10 @@ struct LargeNowPlayingWidgetEntryView: NowPlayingWidgetEntryView {
                         programCard(headline)
                     }
                     if let guestLine = entry.guestLine {
-                        Text(guestLine).font(.subheadline).lineLimit(1).foregroundStyle(.white)
+                        Text(guestLine)
+                            .font(.subheadline)
+                            .lineLimit(entry.lineLimits.context)
+                            .foregroundStyle(.white)
                     }
                     Header(entry: entry)
                 }
@@ -54,7 +57,7 @@ struct LargeNowPlayingWidgetEntryView: NowPlayingWidgetEntryView {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 
-                Spacer()
+                Spacer(minLength: 0)
             }
             .safeAreaPadding()
         }
@@ -62,16 +65,28 @@ struct LargeNowPlayingWidgetEntryView: NowPlayingWidgetEntryView {
     }
 
     /// No song from the open show yet: the program over the person, with its tagline.
+    @ViewBuilder
     private func programHero(_ headline: NowPlayingHeadline) -> some View {
+        let limits = entry.lineLimits
+
         HStack(alignment: .center) {
             ProgramArtwork(entry: entry, size: Self.artSlot)
-            VStack(alignment: .leading) {
-                Text(headline.program.name).font(.headline).lineLimit(2)
-                Text(headline.person).font(.subheadline).lineLimit(1)
-                if let supporting = entry.supportingLine {
-                    Text(supporting).font(.caption).lineLimit(2)
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(headline.program.name)
+                        .font(.headline)
+                        .lineLimit(limits.leading)
+                    Text(headline.person)
+                        .font(.subheadline)
+                        .lineLimit(limits.trailing)
+                    if let supporting = entry.supportingLine {
+                        Text(supporting)
+                            .font(.caption)
+                            .lineLimit(limits.supporting)
+                    }
                 }
                 PlayButton()
+                    .layoutPriority(1)
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading)

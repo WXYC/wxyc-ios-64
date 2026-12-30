@@ -63,6 +63,9 @@ final class Provider: AppIntentTimelineProvider, Sendable {
         var logo: CGImage?
         /// "Before <short name>" while the recents belong to an earlier show; see `Playlist.recentsLabel`.
         var recentsLabel = NowPlayingTimelineEntry.defaultRecentsLabel
+        /// The lead and subtitle lines for the station-line layout ("Auto DJ" / "WXYC 89.3 FM",
+        /// a live DJ's handle / "WXYC 89.3 FM", or "WXYC 89.3 FM" alone when status is unknown).
+        var stationLine = WidgetStationLine(title: Playlist.stationName, subtitle: "")
     }
 
     /// The longest side, in pixels, of the logo the family draws: its tile or badge, never the full-size file.
@@ -109,7 +112,8 @@ final class Provider: AppIntentTimelineProvider, Sendable {
             recents: leadItem == nil ? items : Array(items.dropFirst()),
             headline: headline,
             logo: logo,
-            recentsLabel: Playlist.recentsLabel(of: recents, onAirShowID: onAirShowID, program: headline?.program)
+            recentsLabel: Playlist.recentsLabel(of: recents, onAirShowID: onAirShowID, program: headline?.program),
+            stationLine: playlist.widgetStationLine
         )
     }
 
@@ -135,7 +139,7 @@ final class Provider: AppIntentTimelineProvider, Sendable {
                 items.whosOn.map { NowPlayingTimelineEntry.whosOn($0, recentItems: items.recents, family: family) }
             }
         case .stationLine:
-            .stationLine(recentItems: items.recents, family: family)
+            .stationLine(items.stationLine, recentItems: items.recents, family: family)
         case .empty:
             nil
         }

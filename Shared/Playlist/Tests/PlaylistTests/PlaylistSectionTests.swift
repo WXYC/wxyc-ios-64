@@ -92,6 +92,16 @@ struct PlaylistSectionTests {
         #expect(Playlist.recentsLabel(of: recents, onAirShowID: onAirShowID, program: program) == expected)
     }
 
+    @Test("The widget's station line names Auto DJ or the live DJ over WXYC 89.3 FM, and falls back to WXYC 89.3 FM alone when unknown", arguments: [
+        (OnAir.automation, WidgetStationLine(title: "Auto DJ", subtitle: "WXYC 89.3 FM")),
+        (.dj("Cat Power Hour"), WidgetStationLine(title: "Cat Power Hour", subtitle: "WXYC 89.3 FM")),
+        (.unknown, WidgetStationLine(title: "WXYC 89.3 FM", subtitle: "")),
+    ])
+    func widgetStationLine(onAir: OnAir, expected: WidgetStationLine) {
+        #expect(Playlist.stationName == "WXYC 89.3 FM")
+        #expect(Playlist.stub(onAir: onAir).widgetStationLine == expected)
+    }
+
     @Test("A specialty show's layouts show two recents; every other layout allows three", arguments: [
         (WidgetContent.leadInProgram, 2), (.program, 2), (.lead, 3), (.whosOn, 3), (.stationLine, 3), (.empty, 3),
     ])

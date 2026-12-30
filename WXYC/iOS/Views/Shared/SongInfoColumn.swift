@@ -59,7 +59,9 @@ struct SongInfoColumn<Song: SongDisplayable, Detail: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: spacing) {
             line(Text(leadingText).fontWeight(.bold), font: leadingFont, lineLimit: leadingLineLimit)
-            line(Text(trailingText), font: trailingFont, lineLimit: trailingLineLimit)
+            if !trailingText.isEmpty {
+                line(Text(trailingText), font: trailingFont, lineLimit: trailingLineLimit)
+            }
             detailLine()
         }
     }

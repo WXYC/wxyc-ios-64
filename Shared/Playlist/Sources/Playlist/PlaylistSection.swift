@@ -32,6 +32,17 @@ public enum WidgetContent: Sendable, Equatable {
     case empty
 }
 
+/// The lead and subtitle lines the widget displays when no song leads.
+public struct WidgetStationLine: Sendable, Equatable {
+    public let title: String
+    public let subtitle: String
+
+    public init(title: String, subtitle: String) {
+        self.title = title
+        self.subtitle = subtitle
+    }
+}
+
 public extension WidgetContent {
     /// How many recents the widget shows under this layout. A specialty show's layouts show two ("Recently
     /// Played drops to two rows"); every other layout shows up to three, which `Playlist.widgetRecents` supplies.
@@ -44,6 +55,21 @@ public extension WidgetContent {
 }
 
 public extension Playlist {
+    /// The station identity shown when no song leads and as the subtitle under an on-air label.
+    static let stationName = "WXYC 89.3 FM"
+
+    /// The lead and subtitle lines the widget shows when no song leads: whoever the on-air banner
+    /// names ("Auto DJ" under confirmed automation, or the live DJ's handle) over ``stationName``,
+    /// falling back to ``stationName`` alone when the backend reports no on-air status (`unknown`)
+    /// so the widget never asserts "Auto DJ" over a live human.
+    var widgetStationLine: WidgetStationLine {
+        if let onAirTitle = onAir.bannerTitle {
+            WidgetStationLine(title: onAirTitle, subtitle: Self.stationName)
+        } else {
+            WidgetStationLine(title: Self.stationName, subtitle: "")
+        }
+    }
+
     /// The rows that open a section, keyed by playcut id.
     ///
     /// Only a leading song or who's-on entry opens "now playing". "Recently played" opens on the first
