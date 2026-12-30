@@ -169,14 +169,23 @@ final class NowPlayingInfoCenterManager {
     /// fixed `.title2` text is a legible share of the square, and rendered at 6x so the bitmap is 432 pixels,
     /// the logo's own width (`ArtworkCacheConfiguration.targetWidth`). `MPMediaItemArtwork` scales it to
     /// whatever the Lock Screen or CarPlay asks for.
+    #if os(tvOS)
+    static let tilePointSize = tvTilePointSize
+    #else
     static let tilePointSize: CGFloat = 72
-    static let tileScale: CGFloat = 6
+    #endif
+    /// `.title2` is 57 points on tvOS and 22 on iOS, so the tile grows by about as much (57 / 22 * 72 is
+    /// 187) to keep the text the same share of the square. Declared on every platform for the tests, which
+    /// no tvOS bundle runs.
+    nonisolated static let tvTilePointSize: CGFloat = 192
+    private static let tilePixelSize: CGFloat = 432
 
     /// The shared Artwork tile, rendered on the device so it needs no server asset.
-    static func tileImage(for program: SpecialtyShowRef) -> PlatformImage? {
-        let renderer = ImageRenderer(content: SpecialtyTileView(program: program).frame(width: tilePointSize, height: tilePointSize))
-        renderer.scale = tileScale
-        return renderer.cgImage.map { platformImage($0, scale: tileScale) }
+    static func tileImage(for program: SpecialtyShowRef, pointSize: CGFloat = tilePointSize) -> PlatformImage? {
+        let scale = tilePixelSize / pointSize
+        let renderer = ImageRenderer(content: SpecialtyTileView(program: program).frame(width: pointSize, height: pointSize))
+        renderer.scale = scale
+        return renderer.cgImage.map { platformImage($0, scale: scale) }
     }
 
     private static func platformImage(_ image: CGImage, scale: CGFloat) -> PlatformImage {

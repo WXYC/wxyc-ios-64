@@ -305,6 +305,38 @@ struct NowPlayingLeadWriterTests {
         #expect(image.cgImage?.height == 432)
     }
 
+    @Test("the tvOS tile is larger in points, for tvOS's larger text, and the same bitmap size")
+    func tvTileImageGeometry() throws {
+        let side = NowPlayingInfoCenterManager.tvTilePointSize
+        let image = try #require(NowPlayingInfoCenterManager.tileImage(for: program, pointSize: side))
+
+        #expect(image.size == CGSize(width: side, height: side))
+        #expect(image.cgImage?.width == 432)
+        #expect(image.cgImage?.height == 432)
+    }
+
+    /// Measured rather than rendered, because no test bundle runs on tvOS: 57 points is tvOS's `.title2`
+    /// in the Human Interface Guidelines. The tile shrinks its text to half at most, over two lines, inside
+    /// 4 points of padding.
+    @Test("a show name fits the tvOS tile without breaking a word", arguments: [
+        "HOG", "Hogwash", "HyperLocal", "Backyard BBQ", "Sunday Punk Radio", "Sunset Soundtrack", "New Science Experience",
+    ])
+    func tvTileFitsName(_ name: String) {
+        let font = UIFont.systemFont(ofSize: 57 * 0.5, weight: .bold)
+        let side = NowPlayingInfoCenterManager.tvTilePointSize - 8
+        func size(_ text: some StringProtocol, width: CGFloat = .greatestFiniteMagnitude) -> CGSize {
+            String(text).boundingRect(
+                with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                options: .usesLineFragmentOrigin, attributes: [.font: font], context: nil
+            ).size
+        }
+
+        for word in name.split(separator: " ") {
+            #expect(size(word).width <= side)
+        }
+        #expect(size(name, width: side).height <= 2 * font.lineHeight + 1)
+    }
+
     @Test("the tile has the same geometry whatever bounds the artwork is requested at")
     func tileImageIgnoresBounds() async throws {
         let onAir = OnAir.dj("DJ Sidechain", show: OnAirShow(id: 42, title: nil, specialty: program))
