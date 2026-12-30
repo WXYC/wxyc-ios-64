@@ -8,11 +8,11 @@
 //  -- but they deliberately do NOT share one "safe empty" shape (#751 review,
 //  finding B3):
 //
-//  `fetchConcert(id:)` throws. Its sole call site
-//  (`ConcertEntityQuery+IndexedEntityQuery.swift`'s `reindexEntities(for:)`)
-//  wraps it in `try?` and drops the id -- "a Spotlight-requested reindex of a
-//  row that's gone isn't an error," the same contract a real fetcher's 404
-//  satisfies. Throwing here is harmless.
+//  `fetchConcert(id:)` throws. Its call sites (`ConcertEntityQuery`'s
+//  `entities(for:)` and `reindexEntities(for:)`) wrap it in `try?` and drop
+//  the id -- "a Spotlight-requested reindex of a row that's gone isn't an
+//  error," the same contract a real fetcher's 404 satisfies. Throwing here is
+//  harmless.
 //
 //  `fetchConcerts` also throws, even though its shape (`ConcertsResponse`)
 //  could return a technically-successful empty page instead. It must not:
