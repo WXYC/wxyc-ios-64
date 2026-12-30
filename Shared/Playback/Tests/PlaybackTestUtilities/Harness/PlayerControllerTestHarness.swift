@@ -21,6 +21,7 @@ import MediaPlayer
 import Analytics
 import AnalyticsTesting
 import Core
+import SwiftUI
 
 // MARK: - PlaybackController Test Convenience Extensions
 
@@ -294,6 +295,12 @@ public final class PlayerControllerTestHarness {
     public func simulatePlaybackStarted() {
         stopCountAtLastPlay = mockPlayer.stopCallCount
         mockPlayer.simulateStateChange(to: .playing)
+    }
+
+    /// Delivers a scene phase the way the watch and TV app entry points do.
+    public func enterScenePhase(_ phase: ScenePhase) {
+        radioPlayerController?.scenePhaseDidChange(to: phase)
+        audioPlayerController?.scenePhaseDidChange(to: phase)
     }
 
     /// Simulates playback stopping - updates mock state consistently

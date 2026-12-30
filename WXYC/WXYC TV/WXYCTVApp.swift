@@ -18,6 +18,8 @@ import SwiftUI
 
 @main
 struct WXYCTVApp: App {
+    @Environment(\.scenePhase) private var scenePhase
+
     private let playlistService = PlaylistService()
 
     /// Owned here rather than by a view, so it keeps publishing while the app is in the background.
@@ -34,6 +36,9 @@ struct WXYCTVApp: App {
         WindowGroup {
             ContentView(playbackController: AudioPlayerController.shared)
                 .environment(\.playlistService, playlistService)
+        }
+        .onChange(of: scenePhase, initial: true) { _, newPhase in
+            AudioPlayerController.shared.scenePhaseDidChange(to: newPhase)
         }
     }
 

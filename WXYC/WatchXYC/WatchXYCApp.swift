@@ -18,6 +18,8 @@ import SwiftUI
 
 @main
 struct WatchXYC: App {
+    @Environment(\.scenePhase) private var scenePhase
+
     private let playlistService = PlaylistService()
 
     init() {
@@ -40,6 +42,9 @@ struct WatchXYC: App {
         WindowGroup {
             RootTabView(playbackController: RadioPlayerController.shared)
                 .environment(\.playlistService, playlistService)
+        }
+        .onChange(of: scenePhase, initial: true) { _, newPhase in
+            RadioPlayerController.shared.scenePhaseDidChange(to: newPhase)
         }
     }
 }
