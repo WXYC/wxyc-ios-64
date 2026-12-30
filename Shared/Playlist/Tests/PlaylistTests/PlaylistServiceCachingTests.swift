@@ -98,6 +98,26 @@ struct PlaylistServiceCachingTests {
         #expect(firstPlaylist?.playcuts.first?.songTitle != "Expired Song")
     }
 
+    // MARK: - Multiple Subscribers
+
+    @Test("A second subscriber gets the same updates and adds no fetch", .timeLimit(.minutes(1)))
+    func secondSubscriberSharesTheFetch() async throws {
+        let mockFetcher = MockPlaylistFetcher()
+        mockFetcher.playlistToReturn = .stub(playcuts: [.stub(songTitle: "la paradoja", artistName: "Juana Molina")])
+        let service = PlaylistService(
+            fetcher: mockFetcher,
+            interval: 30,
+            cacheCoordinator: CacheCoordinator(cache: InMemoryCache())
+        )
+
+        var first = service.updates().makeAsyncIterator()
+        var second = service.updates().makeAsyncIterator()
+
+        #expect(await first.next()?.playcuts.first?.songTitle == "la paradoja")
+        #expect(await second.next()?.playcuts.first?.songTitle == "la paradoja")
+        #expect(mockFetcher.callCount == 1)
+    }
+
     // MARK: - fetchAndCachePlaylist Tests
 
     @Test("fetchAndCachePlaylist always fetches fresh data")

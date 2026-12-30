@@ -9,6 +9,7 @@
 //
 
 import Analytics
+import Artwork
 import Logger
 import Playback
 import Playlist
@@ -18,6 +19,16 @@ import SwiftUI
 @main
 struct WXYCTVApp: App {
     private let playlistService = PlaylistService()
+
+    /// Owned here rather than by a view, so it keeps publishing while the app is in the background.
+    private let nowPlayingPublisher = NowPlayingPublisher(
+        manager: NowPlayingInfoCenterManager(
+            boundsSize: CGSize(
+                width: ArtworkCacheConfiguration.targetWidth,
+                height: ArtworkCacheConfiguration.targetWidth
+            )
+        )
+    )
 
     var body: some Scene {
         WindowGroup {
@@ -34,6 +45,20 @@ struct WXYCTVApp: App {
         // platform.
         ErrorReporting.shared = PostHogErrorReporter.shared
         StructuredPostHogAnalytics.shared.capture(AppLaunchSimple())
+        startNowPlaying()
+    }
+
+    /// Tells the system what is playing. `AudioPlayerController` registers the remote commands itself.
+    private func startNowPlaying() {
+        let nowPlayingService = NowPlayingService(
+            playlistService: playlistService,
+            artworkService: MultisourceArtworkService()
+        )
+        nowPlayingPublisher.start(
+            playlists: playlistService.updates(),
+            songItem: { await nowPlayingService.item(for: $0) },
+            isPlaying: { AudioPlayerController.shared.isPlaying }
+        )
     }
 
     private func setUpAnalytics() {

@@ -39,18 +39,38 @@ enum PlaceholderArtwork {
     /// default to the main actor and force this property's first-access
     /// CoreImage/Metal compositing onto the main-actor executor regardless of the
     /// caller's thread — the root cause of #740 (Sentry IOS-3M/IOS-14/IOS-19).
-    nonisolated static let image: PlatformImage = {
-        let backgroundImage: CGImage = #imageLiteral(resourceName: "background").cgImage!
-        let overlayImage = logo.cgImage!
-            .resize(to: backgroundImage.size)
-        return UIImage(cgImage: backgroundImage.overlay(with: overlayImage)!)
-    }()
+    nonisolated static let image: PlatformImage = composite(
+        background: UIImage(named: backgroundName),
+        logo: UIImage(named: logoName),
+        minimumWidth: minimumWidth
+    )
 
-    /// The WXYC logo, tint-preserved and rasterized (the `scaleAndCenter` render
-    /// is what gives the otherwise-vector asset a non-nil `cgImage`).
-    private nonisolated static let logo = UIImage(named: "logo.pdf")!
-        .withRenderingMode(.alwaysOriginal)
-        .scaleAndCenter(scale: 0.90)
+    /// The assets composited, which every target that builds this file has to have in its catalog
+    /// under exactly these names.
+    nonisolated static let backgroundName = "background"
+    nonisolated static let logoName = "logo"
+
+    /// The background is a 57-point gradient. A phone rasterizes it at 3x, but an Apple TV at 1x or 2x,
+    /// which leaves the logo too few pixels for a television, so tvOS composites at the width artwork is
+    /// cached at (`ArtworkCacheConfiguration.targetWidth`).
+    #if os(tvOS)
+    private nonisolated static let minimumWidth: CGFloat = 430
+    #else
+    private nonisolated static let minimumWidth: CGFloat = 0
+    #endif
+
+    /// Lays `logo` over `background`, first enlarging the background to `minimumWidth` if it is narrower.
+    /// A missing asset leaves out its layer rather than crashing.
+    nonisolated static func composite(background: UIImage?, logo: UIImage?, minimumWidth: CGFloat) -> UIImage {
+        guard let background = background?.cgImage else { return logo ?? UIImage() }
+        let canvas = background.size.width < minimumWidth
+            ? background.resize(to: CGSize(width: minimumWidth, height: minimumWidth))
+            : background
+        // The `scaleAndCenter` render is what gives the otherwise-vector logo a non-nil `cgImage`.
+        let overlay = logo?.withRenderingMode(.alwaysOriginal).scaleAndCenter(scale: 0.90).cgImage
+        let composited = overlay.flatMap { canvas.overlay(with: $0.resize(to: canvas.size)) }
+        return UIImage(cgImage: composited ?? canvas)
+    }
     #elseif canImport(AppKit)
     /// The background art. The logo overlay is deferred to the native macOS
     /// target work; a bare background is a correct, if plainer, placeholder.

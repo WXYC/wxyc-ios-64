@@ -209,9 +209,11 @@
 				iOS/Tests/WXYCTests/MarketingRouteTests.swift,
 				iOS/Tests/WXYCTests/MarketingThemeCyclingTests.swift,
 				iOS/Tests/WXYCTests/NowPlayingInfoCenterManagerTests.swift,
+				iOS/Tests/WXYCTests/NowPlayingPublisherTests.swift,
 				iOS/Tests/WXYCTests/NowPlayingTimelineEntrySongDisplayableTests.swift,
 				iOS/Tests/WXYCTests/OnAirBannerThemeTests.swift,
 				iOS/Tests/WXYCTests/OpenInDJAppButtonTests.swift,
+				iOS/Tests/WXYCTests/PlaceholderArtworkTests.swift,
 				iOS/Tests/WXYCTests/PlaycutOpenRouterTests.swift,
 				iOS/Tests/WXYCTests/PlaycutSelectionTests.swift,
 				iOS/Tests/WXYCTests/PlayWXYCIntentTests.swift,
@@ -313,9 +315,11 @@
 				iOS/Tests/WXYCTests/MarketingRouteTests.swift,
 				iOS/Tests/WXYCTests/MarketingThemeCyclingTests.swift,
 				iOS/Tests/WXYCTests/NowPlayingInfoCenterManagerTests.swift,
+				iOS/Tests/WXYCTests/NowPlayingPublisherTests.swift,
 				iOS/Tests/WXYCTests/NowPlayingTimelineEntrySongDisplayableTests.swift,
 				iOS/Tests/WXYCTests/OnAirBannerThemeTests.swift,
 				iOS/Tests/WXYCTests/OpenInDJAppButtonTests.swift,
+				iOS/Tests/WXYCTests/PlaceholderArtworkTests.swift,
 				iOS/Tests/WXYCTests/PlaycutOpenRouterTests.swift,
 				iOS/Tests/WXYCTests/PlaycutSelectionTests.swift,
 				iOS/Tests/WXYCTests/PlayWXYCIntentTests.swift,
@@ -387,6 +391,9 @@
 		23FB21C12EEA85F20064E6FD /* Exceptions for "WXYC" folder in "WXYC TV" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				iOS/NowPlayingInfoCenterManager.swift,
+				iOS/NowPlayingPublisher.swift,
+				iOS/PlaceholderArtwork.swift,
 				WatchXYC/PlayerPage.swift,
 				WatchXYC/RemoteImage.swift,
 				"WXYC TV/Assets.xcassets",
