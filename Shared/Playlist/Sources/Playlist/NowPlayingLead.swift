@@ -104,7 +104,7 @@ public extension Playlist {
     /// station line when it has no entry. The album line outside a song is always the station.
     var nowPlayingSpotlight: NowPlayingSpotlight? {
         guard case .dj(let handle, let show) = onAir else { return nil }
-        let station = "WXYC 89.3 FM"
+        let station = Self.stationName
         switch nowPlayingLead {
         case .spotlight(let entry):
             guard let roleLine = entry.roleLine else { return nil }

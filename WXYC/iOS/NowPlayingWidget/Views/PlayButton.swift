@@ -33,14 +33,15 @@ struct PlayButton: View {
             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                 .foregroundStyle(.white)
                 .font(.caption)
-                .fontWeight(.bold)
+                .bold()
                 .invalidatableContent()
             Text(isPlaying ? "Pause" : "Play")
                 .font(.caption)
-                .fontWeight(.bold)
-                .foregroundColor(.white)
+                .bold()
+                .foregroundStyle(.white)
                 .invalidatableContent()
         }
+        .fixedSize()
         .background(Capsule().fill(Color.red))
         .clipped()
     }
