@@ -18,6 +18,7 @@ import MediaPlayer
 import PlaybackCore
 import Analytics
 import os
+import SwiftUI
 #if canImport(Intents)
 import Intents
 #endif
@@ -552,7 +553,14 @@ public final class AudioPlayerController {
 
     // CPU Session Aggregation
     @ObservationIgnored private var cpuAggregator: CPUSessionAggregator?
+    /// Gates render tap installs and session-activation retries, so it must
+    /// only turn `false` where a foreground handler exists to restart them.
+    /// That is iOS alone. Analytics read `playbackContext` instead.
     private var isForegrounded = true
+    /// The `context` that playback analytics report. Kept apart from
+    /// `isForegrounded` so tvOS can report backgrounding without taking on
+    /// the behavior that flag controls.
+    private var playbackContext: PlaybackContext = .foreground
     
     // Render tap state for background/foreground management
     private var renderTapDesired = false
@@ -809,8 +817,7 @@ public final class AudioPlayerController {
     /// - Parameter reason: Why playback was started (for analytics)
     public func play(reason: PlaybackReason) {
         Log(.info, category: .playback, "Play requested (reason: \(reason.rawValue))")
-        let context: PlaybackContext = isForegrounded ? .foreground : .background
-        cpuAggregator?.startSession(context: context)
+        cpuAggregator?.startSession(context: playbackContext)
 
         // Cancel any pending reconnect attempt so an orphaned task can't wake
         // up later and falsely credit the user's manual play as automatic
@@ -1785,6 +1792,31 @@ public final class AudioPlayerController {
     }
     #endif
 
+    // MARK: - Analytics Context
+
+    /// Records whether the app is on screen, for the `context` that
+    /// `playback_heartbeat` and the CPU session events report.
+    ///
+    /// For apps that don't call the iOS-only `handleAppDidEnterBackground()`
+    /// and `handleAppWillEnterForeground()`, which is how `WXYCTVApp` uses it.
+    /// It changes analytics only: unlike those two it never touches the audio
+    /// session, the render tap, or playback.
+    ///
+    /// - Parameter phase: The app-level `ScenePhase` being entered.
+    public func scenePhaseDidChange(to phase: ScenePhase) {
+        guard let context = PlaybackContext(entering: phase) else { return }
+        updatePlaybackContext(to: context)
+    }
+
+    /// Switches the reported context, splitting a running CPU session at the
+    /// boundary so each side is attributed to its own context.
+    private func updatePlaybackContext(to context: PlaybackContext) {
+        playbackContext = context
+        if isPlaying {
+            cpuAggregator?.transitionContext(to: context)
+        }
+    }
+
     // MARK: - App Lifecycle (iOS only)
     // These methods should be called from SwiftUI's scenePhase handler
     // rather than using UIApplication notifications, to avoid race conditions
@@ -1821,9 +1853,7 @@ public final class AudioPlayerController {
             player.removeRenderTap()
         }
 
-        if isPlaying {
-            cpuAggregator?.transitionContext(to: .background)
-        }
+        updatePlaybackContext(to: .background)
         guard !playbackIntended else { return }
         // Deliberately *not* deferred, unlike `stop()`'s handback: see
         // `deactivateAudioSessionOnCallersTurn()`. Nothing is rendering during a
@@ -1843,9 +1873,7 @@ public final class AudioPlayerController {
             player.installRenderTap()
         }
 
-        if isPlaying {
-            cpuAggregator?.transitionContext(to: .foreground)
-        }
+        updatePlaybackContext(to: .foreground)
         if playbackIntended {
             // An engaged holding pattern has no task while it waits for the network
             // to return, but it is still going to reconnect.
@@ -2151,11 +2179,10 @@ extension AudioPlayerController {
     /// never-paused session's last heartbeat is directly usable as that
     /// listen's reconstructed duration.
     private func emitHeartbeat() {
-        let context: PlaybackContext = isForegrounded ? .foreground : .background
         analytics.capture(PlaybackHeartbeatEvent(
             sessionID: sessionID,
             cumulativeSeconds: playbackDuration,
-            context: context,
+            context: playbackContext,
             playerType: resolvedPlayerType
         ))
     }

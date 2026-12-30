@@ -359,6 +359,20 @@ public final class RadioPlayerController: PlaybackController {
         // AVPlayer doesn't expose raw audio buffers
     }
     
+    /// Records whether the app is on screen, for the `context` that
+    /// `playback_heartbeat` reports.
+    ///
+    /// For apps that don't call the iOS-only `handleAppDidEnterBackground()`
+    /// and `handleAppWillEnterForeground()`, which is how `WatchXYCApp` uses
+    /// it. It changes analytics only: unlike those two it never touches the
+    /// audio session or restarts playback.
+    ///
+    /// - Parameter phase: The app-level `ScenePhase` being entered.
+    public func scenePhaseDidChange(to phase: ScenePhase) {
+        guard let context = PlaybackContext(entering: phase) else { return }
+        playbackContext = context
+    }
+
     #if os(iOS)
     public func handleAppDidEnterBackground() {
         handleApplicationDidEnterBackground()
@@ -453,21 +467,10 @@ public final class RadioPlayerController: PlaybackController {
     /// closure captures `self` weakly, which Swift only permits once every
     /// other stored property has a value.
     private var heartbeat: PlaybackHeartbeat?
-    /// Whether the app is foregrounded, read by `emitHeartbeat()` for the
-    /// heartbeat's `context` field.
-    ///
-    /// Nothing in the shipping app ever sets this to `false`. The only writes
-    /// are in the `#if os(iOS)` `handleApplicationDidEnterBackground()` /
-    /// `handleApplicationWillEnterForeground()` methods below, reached through
-    /// the `PlaybackController` protocol's `#if os(iOS)`-gated requirements —
-    /// and no iOS scene drives this controller (`WXYCApp` uses
-    /// `AudioPlayerController`), while watchOS, the one platform that does
-    /// (`RadioPlayerController.shared` backs `WatchXYCApp`), compiles both the
-    /// requirement and the methods out. So a watchOS heartbeat always reports
-    /// `.foreground` — closing that gap needs a watchOS-native lifecycle
-    /// signal (`WKExtension` / SwiftUI `scenePhase`) and is out of scope here;
-    /// see the PR description.
-    private var isForegrounded = true
+    /// The `context` that `emitHeartbeat()` reports. Written by
+    /// `scenePhaseDidChange(to:)` on watchOS, where this controller backs
+    /// `WatchXYCApp`, and by the `#if os(iOS)` lifecycle handlers below.
+    private var playbackContext: PlaybackContext = .foreground
 }
 
 private extension RadioPlayerController {
@@ -635,7 +638,7 @@ private extension RadioPlayerController {
         analytics.capture(PlaybackHeartbeatEvent(
             sessionID: sessionID,
             cumulativeSeconds: playbackTimer.duration(),
-            context: isForegrounded ? .foreground : .background,
+            context: playbackContext,
             playerType: .radioPlayer
         ))
     }
@@ -707,7 +710,7 @@ private extension RadioPlayerController {
     /// synchronous, skipped whenever playback is intended, and skipped when
     /// there is nothing to hand back. See #777, #788.
     func handleApplicationDidEnterBackground() {
-        isForegrounded = false
+        playbackContext = .background
 
         guard !self.playbackIntended, audioSessionActivated else {
             return
@@ -750,7 +753,7 @@ private extension RadioPlayerController {
     /// already-stopped player and emitting a stop event for a listen that had
     /// already ended.
     func handleApplicationWillEnterForeground() {
-        isForegrounded = true
+        playbackContext = .foreground
 
         guard playbackIntended else { return }
 

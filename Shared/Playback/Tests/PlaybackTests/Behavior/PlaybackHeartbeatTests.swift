@@ -43,6 +43,7 @@
 //  Copyright © 2026 WXYC. All rights reserved.
 //
 
+import SwiftUI
 import Testing
 import PlaybackTestUtilities
 #if canImport(UIKit)
@@ -51,6 +52,15 @@ import UIKit
 @testable import Playback
 @testable import PlaybackCore
 @testable import RadioPlayerModule
+
+/// Scene phases delivered in order, and the context the next heartbeat owes.
+private nonisolated let scenePhaseContexts: [([ScenePhase], PlaybackContext)] = [
+    ([.background], .background),
+    ([.inactive, .background], .background),
+    ([.background, .inactive], .background),
+    ([.inactive], .foreground),
+    ([.background, .inactive, .active], .foreground),
+]
 
 @Suite("Playback Heartbeat Tests")
 @MainActor
@@ -164,6 +174,104 @@ struct PlaybackHeartbeatTests {
         harness.controller.stop()
         gate.releaseAll()
     }
+
+    // MARK: - Context
+
+    @Test(
+        "A heartbeat reports the context the last conclusive scene phase established",
+        arguments: PlayerControllerTestCase.allCases, scenePhaseContexts
+    )
+    func heartbeatContextFollowsScenePhase(
+        testCase: PlayerControllerTestCase,
+        phasesAndContext: ([ScenePhase], PlaybackContext)
+    ) async throws {
+        let (phases, expectedContext) = phasesAndContext
+        let gate = StartupWatchdogGate()
+        let harness = PlayerControllerTestHarness.make(for: testCase, heartbeatInterval: Self.testInterval, heartbeatSleep: gate.sleep)
+        await harness.reset()
+
+        harness.controller.play()
+        harness.simulatePlaybackStarted()
+        await harness.waitForAsync()
+
+        phases.forEach(harness.enterScenePhase)
+        try await advanceOneTick(gate)
+
+        #expect(try #require(harness.heartbeatEvents.last).context == expectedContext)
+
+        harness.controller.stop()
+        gate.releaseAll()
+    }
+
+    @Test(
+        "A scene phase changes analytics only: the audio session and the player are left alone",
+        arguments: PlayerControllerTestCase.allCases, [true, false]
+    )
+    func scenePhaseHasNoPlaybackSideEffects(testCase: PlayerControllerTestCase, isPlaying: Bool) async throws {
+        let harness = PlayerControllerTestHarness.make(for: testCase)
+        await harness.reset()
+
+        harness.controller.play()
+        harness.simulatePlaybackStarted()
+        await harness.waitForAsync()
+        if !isPlaying {
+            harness.controller.stop()
+            await harness.waitUntil { harness.sessionDeactivationSettled }
+        }
+        let playCount = harness.playCallCount
+        let stopCount = harness.stopCallCount
+        let setActiveCount = harness.mockSession.setActiveCallCount
+
+        harness.enterScenePhase(.background)
+        harness.enterScenePhase(.active)
+        await harness.waitForAsync()
+
+        #expect(harness.playCallCount == playCount)
+        #expect(harness.stopCallCount == stopCount)
+        #expect(harness.mockSession.setActiveCallCount == setActiveCount)
+
+        harness.controller.stop()
+    }
+
+    #if os(iOS) || os(tvOS)
+    @Test("A background scene phase leaves render tap installs ungated, since nothing would restore them")
+    func scenePhaseDoesNotGateRenderTap() async {
+        let harness = PlayerControllerTestHarness.make(for: .audioPlayerController)
+        await harness.reset()
+
+        harness.enterScenePhase(.background)
+        harness.controller.installRenderTap()
+
+        #expect(harness.mockPlayer.installRenderTapCallCount == 1)
+    }
+    #endif
+
+    #if os(iOS)
+    @Test(
+        "The iOS lifecycle handlers still set the heartbeat context",
+        arguments: PlayerControllerTestCase.allCases
+    )
+    func heartbeatContextFollowsLifecycleHandlers(testCase: PlayerControllerTestCase) async throws {
+        let gate = StartupWatchdogGate()
+        let harness = PlayerControllerTestHarness.make(for: testCase, heartbeatInterval: Self.testInterval, heartbeatSleep: gate.sleep)
+        await harness.reset()
+
+        harness.controller.play()
+        harness.simulatePlaybackStarted()
+        await harness.waitForAsync()
+
+        harness.controller.handleAppDidEnterBackground()
+        try await advanceOneTick(gate)
+        #expect(try #require(harness.heartbeatEvents.last).context == .background)
+
+        harness.controller.handleAppWillEnterForeground()
+        try await advanceOneTick(gate)
+        #expect(try #require(harness.heartbeatEvents.last).context == .foreground)
+
+        harness.controller.stop()
+        gate.releaseAll()
+    }
+    #endif
 
     // MARK: - Prompt cancellation (no leaked timer)
 
