@@ -3,7 +3,7 @@
 //  Analytics
 //
 //  PostHog `$exception` event for diagnostics collected outside the SDK's own
-//  autocapture, such as MetricKit hangs and crashes.
+//  autocapture, such as MetricKit hangs.
 //
 //  Created by Jake Bromberg on 10/18/26.
 //  Copyright © 2026 WXYC. All rights reserved.
@@ -20,7 +20,7 @@ public struct ExceptionEvent: AnalyticsEvent {
 
     /// Where the diagnostic came from, e.g. `"metrickit"`.
     public let source: String
-    /// What kind of diagnostic it is, e.g. `"hang"` or `"crash"`.
+    /// What kind of diagnostic it is, e.g. `"hang"`.
     public let diagnosticKind: String
     /// PostHog's `$exception_level`: `"fatal"` when the app terminated, `"error"` otherwise.
     public let level: String

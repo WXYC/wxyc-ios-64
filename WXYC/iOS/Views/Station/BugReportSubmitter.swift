@@ -22,7 +22,7 @@ nonisolated protocol BugReportSubmitter: Sendable {
 /// Only info and debug lines are pushed: `PostHogLogsDestination` already streams
 /// warning and error lines live, so repeating them would spend the SDK's
 /// 500-records-per-10-s cap on duplicates. Lines carry whatever `Logger` wrote to
-/// disk, the same content the Sentry attachments carried; there is no extra scrubbing.
+/// disk; there is no extra scrubbing.
 ///
 /// The SDK's cap is a tumbling window shared with that live stream, and a record
 /// over the cap is dropped silently at capture, so the newest records are the ones

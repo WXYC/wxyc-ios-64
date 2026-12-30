@@ -41,7 +41,7 @@ enum BackgroundRefreshController {
             // Expected on the Simulator, on macOS ("Designed for iPad" on
             // Apple Silicon), and anywhere else BGTaskScheduler isn't
             // supported or permitted. Not a bug in our app, so log it for
-            // local diagnosis but don't forward it to Sentry (Sentry IOS-20).
+            // local diagnosis but don't report it as an error (Sentry IOS-20).
             let reason = error.code == .unavailable ? "unavailable" : "notPermitted"
             Log(.info, category: .general, "BGTaskScheduler \(reason) on this platform (code \(error.code.rawValue)); skipping background refresh scheduling")
         } catch {

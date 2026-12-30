@@ -183,21 +183,21 @@ struct StructuredPostHogAnalyticsExceptionGateTests {
         #expect(sent.properties?["build_type"] as? String == "Debug")
     }
 
-    @Test("A MetricKit crash ExceptionEvent still goes out when the bucket is empty")
-    func metricKitCrashBypassesGate() throws {
+    @Test("A MetricKit hang ExceptionEvent still goes out when the bucket is empty")
+    func metricKitHangBypassesGate() throws {
         let (sut, client) = makeSUT(clock: ManualClock())
         for code in 0..<25 {
             sut.captureException(error(code), properties: nil)
         }
 
-        let crash = ExceptionEvent(
+        let hang = ExceptionEvent(
             source: "metrickit",
-            diagnosticKind: "crash",
-            level: "fatal",
-            exceptionList: [["type": "EXC_BAD_ACCESS"]]
+            diagnosticKind: "hang",
+            level: "error",
+            exceptionList: [["type": "AppHang"]]
         )
-        sut.capture(crash)
-        sut.capture(crash)
+        sut.capture(hang)
+        sut.capture(hang)
 
         #expect(client.events.map(\.name) == ["$exception", "$exception"])
     }

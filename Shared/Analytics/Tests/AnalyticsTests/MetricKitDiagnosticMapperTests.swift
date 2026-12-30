@@ -2,7 +2,7 @@
 //  MetricKitDiagnosticMapperTests.swift
 //  Analytics
 //
-//  Verifies MetricKit hang and crash diagnostic JSON maps to a PostHog
+//  Verifies MetricKit hang diagnostic JSON maps to a PostHog
 //  `$exception` event carrying `source = metrickit` and the call-stack frames.
 //
 //  Created by Jake Bromberg on 10/18/26.
@@ -49,7 +49,7 @@ struct MetricKitDiagnosticMapperTests {
 
     @Test("Hang maps to a metrickit $exception with the attributed thread's heaviest path, oldest frame first")
     func mapsHang() throws {
-        let event = try #require(MetricKitDiagnosticMapper.event(kind: .hang, json: Data(Self.hangJSON.utf8)))
+        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(Self.hangJSON.utf8)))
 
         #expect(type(of: event).name == "$exception")
         let props = try #require(event.properties)
@@ -62,22 +62,19 @@ struct MetricKitDiagnosticMapperTests {
         #expect(frames.compactMap { $0["module"] as? String } == ["WXYC", "Foundation"])
     }
 
-    /// PostHog's error-tracking processor reads a frame as Apple only when `platform` is `apple`;
-    /// without it a frame carrying `module` is read as Python and the whole event is rejected.
-    /// A hang the app recovers from is not a crash, so only crashes are fatal.
-    @Test("Exception level is error for a hang and fatal for a crash", arguments: [
-        (MetricKitDiagnosticMapper.Kind.hang, "error"),
-        (MetricKitDiagnosticMapper.Kind.crash, "fatal"),
-    ])
-    func exceptionLevel(kind: MetricKitDiagnosticMapper.Kind, level: String) throws {
-        let event = try #require(MetricKitDiagnosticMapper.event(kind: kind, json: Data(Self.hangJSON.utf8)))
-        #expect(try #require(event.properties)["$exception_level"] as? String == level)
+    /// The app may have recovered from a hang, so it is not `fatal`, which only a crash is.
+    @Test("Exception level is error")
+    func exceptionLevel() throws {
+        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(Self.hangJSON.utf8)))
+        #expect(try #require(event.properties)["$exception_level"] as? String == "error")
     }
 
+    /// PostHog's error-tracking processor reads a frame as Apple only when `platform` is `apple`;
+    /// without it a frame carrying `module` is read as Python and the whole event is rejected.
     @Test("Every frame has the Apple frame shape PostHog accepts")
     func framesHaveAppleShape() throws {
         let event = try #require(
-            MetricKitDiagnosticMapper.event(kind: .hang, json: Data(Self.hangJSON.utf8), appBinaryName: "WXYC")
+            MetricKitDiagnosticMapper.event(json: Data(Self.hangJSON.utf8), appBinaryName: "WXYC")
         )
         let frames = try Self.frames(Self.exception(try #require(event.properties)))
 
@@ -99,7 +96,7 @@ struct MetricKitDiagnosticMapperTests {
 
     @Test("Debug images list each referenced binary once, keyed to the frames' image_addr")
     func debugImages() throws {
-        let event = try #require(MetricKitDiagnosticMapper.event(kind: .hang, json: Data(Self.hangJSON.utf8)))
+        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(Self.hangJSON.utf8)))
         let props = try #require(event.properties)
 
         let images = try #require(props["$debug_images"] as? [[String: Any]])
@@ -118,7 +115,7 @@ struct MetricKitDiagnosticMapperTests {
         )
         let period = DateInterval(start: Date(timeIntervalSince1970: 1_800_000_000), duration: 86_400)
 
-        let event = try #require(MetricKitDiagnosticMapper.event(kind: .hang, json: Data(json.utf8), period: period))
+        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(json.utf8), period: period))
         let props = try #require(event.properties)
 
         #expect(try Self.exception(props)["value"] as? String == "App hang")
@@ -129,52 +126,20 @@ struct MetricKitDiagnosticMapperTests {
         #expect(props["diagnostic_period_end"] as? String == "2027-01-16T08:00:00Z")
     }
 
-    /// A real MetricKit crash call stack starts at the crash site: the root frame is the crashing
-    /// frame, and its sub-frames walk out to dyld's `start`. PostHog wants the crash site last.
-    static let crashJSON = """
-    {"callStackTree": {"callStackPerThread": true, "callStacks": [{"threadAttributed": true, "callStackRootFrames": [
-       {"binaryUUID": "APP", "offsetIntoBinaryTextSegment": 20480, "sampleCount": 1, "binaryName": "WXYC", "address": 4362096640,
-        "subFrames": [
-          {"binaryUUID": "UIKIT", "offsetIntoBinaryTextSegment": 1048577, "sampleCount": 1, "binaryName": "UIKitCore", "address": 6443499521,
-           "subFrames": [
-             {"binaryUUID": "CF", "offsetIntoBinaryTextSegment": 524289, "sampleCount": 1, "binaryName": "CoreFoundation", "address": 6442975233,
-              "subFrames": [
-                {"binaryUUID": "DYLD", "offsetIntoBinaryTextSegment": 8193, "sampleCount": 1, "binaryName": "dyld", "address": 6442459137}
-              ]}
-           ]}
-        ]}
-    ]}]},
-     "diagnosticMetaData": {"signal": 6, "terminationReason": "Namespace SIGNAL"}}
-    """
-
-    @Test("A crash stack is reversed so dyld start is first and the crash site is last")
-    func crashStackEndsAtCrashSite() throws {
-        let event = try #require(
-            MetricKitDiagnosticMapper.event(kind: .crash, json: Data(Self.crashJSON.utf8), appBinaryName: "WXYC")
-        )
-        let frames = try Self.frames(Self.exception(try #require(event.properties)))
-
-        #expect(frames.compactMap { $0["module"] as? String } == ["dyld", "CoreFoundation", "UIKitCore", "WXYC"])
-        let last = try #require(frames.last)
-        #expect(last["image_uuid"] as? String == "APP")
-        #expect(last["in_app"] as? Bool == true)
-    }
-
-    @Test("A crash stack deeper than the cap keeps the frames nearest the crash site, crash site last")
+    @Test("A stack deeper than the cap keeps the frames nearest the hang site, hang site last")
     func capsFrames() throws {
-        var node = #"{"binaryUUID": "START", "offsetIntoBinaryTextSegment": 0, "sampleCount": 1, "binaryName": "dyld", "address": 1}"#
-        for index in (2...40).reversed() {
+        var node = #"{"binaryUUID": "HANG", "offsetIntoBinaryTextSegment": 0, "sampleCount": 1, "binaryName": "WXYC", "address": 41}"#
+        for index in (1...40).reversed() {
             node = #"{"binaryUUID": "U\#(index)", "offsetIntoBinaryTextSegment": 0, "sampleCount": 1, "binaryName": "WXYC", "address": \#(index), "subFrames": [\#(node)]}"#
         }
-        node = #"{"binaryUUID": "CRASH", "offsetIntoBinaryTextSegment": 0, "sampleCount": 1, "binaryName": "WXYC", "address": 41, "subFrames": [\#(node)]}"#
         let json = #"{"callStackTree": {"callStacks": [{"threadAttributed": true, "callStackRootFrames": [\#(node)]}]}}"#
 
-        let event = try #require(MetricKitDiagnosticMapper.event(kind: .crash, json: Data(json.utf8), maxFrames: 16))
+        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(json.utf8), maxFrames: 16))
         let frames = try Self.frames(Self.exception(try #require(event.properties)))
 
         #expect(frames.count == 16)
-        #expect(frames.first?["image_uuid"] as? String == "U16")
-        #expect(frames.last?["image_uuid"] as? String == "CRASH")
+        #expect(frames.first?["image_uuid"] as? String == "U26")
+        #expect(frames.last?["image_uuid"] as? String == "HANG")
     }
 
     /// A leaf frame's address minus its text offset lands on the page-aligned image base; a caller
@@ -190,7 +155,7 @@ struct MetricKitDiagnosticMapperTests {
         ]}]}}
         """
 
-        let event = try #require(MetricKitDiagnosticMapper.event(kind: .crash, json: Data(json.utf8)))
+        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(json.utf8)))
         let props = try #require(event.properties)
         let frames = try Self.frames(Self.exception(props))
         let images = try #require(props["$debug_images"] as? [[String: Any]])
@@ -200,23 +165,6 @@ struct MetricKitDiagnosticMapperTests {
         #expect(frames.allSatisfy { $0["image_addr"] as? String == "0x0000000104000000" })
         #expect(images.count == 1)
         #expect(images.first?["image_addr"] as? String == "0x0000000104000000")
-    }
-
-    @Test("Crash carries kind=crash and the termination details")
-    func mapsCrash() throws {
-        let json = """
-        {"callStackTree": {"callStacks": [{"threadAttributed": true, "callStackRootFrames": [
-           {"binaryUUID": "AAAA", "offsetIntoBinaryTextSegment": 1, "sampleCount": 1, "binaryName": "WXYC", "address": 16}]}]},
-         "diagnosticMetaData": {"signal": 11, "exceptionType": 1, "terminationReason": "Namespace SIGNAL"}}
-        """
-
-        let event = try #require(MetricKitDiagnosticMapper.event(kind: .crash, json: Data(json.utf8)))
-
-        let props = try #require(event.properties)
-        #expect(props["diagnostic_kind"] as? String == "crash")
-        let exception = try Self.exception(props)
-        #expect(exception["type"] as? String == "Crash")
-        #expect(exception["value"] as? String == "Namespace SIGNAL (signal 11)")
     }
 
     private static func exception(_ props: [String: Any]) throws -> [String: Any] {
@@ -231,6 +179,6 @@ struct MetricKitDiagnosticMapperTests {
 
     @Test("Malformed or stackless JSON produces no event", arguments: ["not json", "{}", #"{"callStackTree":{"callStacks":[]}}"#])
     func rejectsUnusableJSON(json: String) {
-        #expect(MetricKitDiagnosticMapper.event(kind: .hang, json: Data(json.utf8)) == nil)
+        #expect(MetricKitDiagnosticMapper.event(json: Data(json.utf8)) == nil)
     }
 }

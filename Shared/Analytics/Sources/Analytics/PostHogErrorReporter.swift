@@ -3,9 +3,9 @@
 //  Analytics
 //
 //  ErrorReporter implementation that logs locally and sends a structured
-//  ErrorEvent to PostHog. Used by the watchOS app, which does not link
-//  Sentry; the iOS app reports through CompositeErrorReporter instead. Both
-//  paths emit the same ErrorEvent schema (the `error` property key) so a
+//  ErrorEvent to PostHog. Used by the watchOS and tvOS apps; the iOS app
+//  reports through CompositeErrorReporter, which also sends a `$exception`.
+//  Both emit the same ErrorEvent schema (the `error` property key) so a
 //  single PostHog filter matches every build.
 //
 //  Created by Jake Bromberg on 03/02/26.
@@ -18,9 +18,10 @@ import Logger
 /// Reports errors to both the local log file and PostHog analytics.
 ///
 /// Emits a structured ``ErrorEvent`` (event name `"error"`) through the
-/// injected ``AnalyticsService``, matching `CompositeErrorReporter` so the
-/// `error` property schema is identical across every reporter path. See the
-/// package README for the canonical error-event schema.
+/// injected ``AnalyticsService``. The iOS app's `CompositeErrorReporter` emits
+/// the same event, so the `error` property schema is identical on every
+/// platform; it also sends a `$exception`, which this reporter does not. See
+/// the package README for the canonical error-event schema.
 ///
 /// Set as `ErrorReporting.shared` at app launch to unify all error
 /// reporting behind a single call.

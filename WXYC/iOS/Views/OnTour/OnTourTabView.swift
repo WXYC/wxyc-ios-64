@@ -412,7 +412,7 @@ struct OnTourTabView: View {
 
     /// Debug-only diagnostic: prints every gate the For You shelf depends on so a
     /// "no shelf" can be localized (id-less likes vs an empty concerts feed). Fires
-    /// on each list render; DEBUG-only so it never reaches production Sentry.
+    /// on each list render; DEBUG-only so it never runs in production.
     private func logForYouGate(liked: [LikedArtist], matched: [LikedArtist], concerts: [Concert], cards: [ForYouRecommendation]) {
         let withHeadlinerId = concerts.filter { $0.headliningArtistId != nil }.count
         let recommended = concerts.filter(\.stationRecommended).count

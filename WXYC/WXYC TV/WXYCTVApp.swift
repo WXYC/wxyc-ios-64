@@ -46,7 +46,7 @@ struct WXYCTVApp: App {
 
     init() {
         setUpAnalytics()
-        // tvOS links no Sentry, so PostHog is the only sink, as on watchOS.
+        // PostHog is the only sink, as on watchOS.
         // Left at its `NoOpErrorReporter` default, every error the shared
         // packages report through `ErrorReporting` is discarded on this
         // platform.
