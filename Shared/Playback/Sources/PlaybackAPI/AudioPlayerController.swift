@@ -722,31 +722,25 @@ public final class AudioPlayerController {
     /// Runs `action` unless this is the second delivery of a press already
     /// handled, which must change nothing and record no event.
     ///
-    /// - Parameter claimsPress: Whether `action` does something the listener could
-    ///   notice. One that does not, such as a remote pause with nothing to stop,
-    ///   leaves the press to the view's toggle. A toggle always does something.
+    /// - Parameter claimsPress: Whether `action` settles the press. A remote pause
+    ///   with nothing to stop, or a remote play when playback is already requested,
+    ///   does not, so the view's toggle after it still acts. A toggle always does.
     private func handlePress(via path: PlayPausePressGate.Path, claimsPress: Bool = true, _ action: () -> Void) {
         guard !pressGate.isSecondDelivery(via: path) else {
             Log(.info, category: .playback, "Ignored a second delivery of one Play/Pause press (\(path))")
             return
         }
-        let wasStarting = isPlaybackRequested && state != .playing
         action()
         guard claimsPress else { return }
-        pressGate.recordPress(via: path, cancelledStart: wasStarting && !isPlaybackRequested)
+        pressGate.recordPress(via: path)
     }
 
     /// The bodies of the remote command centre's play and toggle targets, named
     /// for the same reason as `handleRemotePauseCommand()`.
     package func handleRemotePlayCommand() {
-        if pressGate.remotePlayRestoresStart {
-            play(reason: .remotePlayCommand)
-            pressGate.recordPress(via: .view)
-            return
-        }
-        // `state`, not `isPlaying`: a stalled player can go on reporting `.playing`,
-        // and there a play does restart it.
-        handlePress(via: .remoteCommand, claimsPress: state != .playing) { play(reason: .remotePlayCommand) }
+        // While a stream connects the system may show paused and send play, but one
+        // press must be able to give up on a stuck start; see `toggle(reason:)`.
+        handlePress(via: .remoteCommand, claimsPress: !isPlaybackRequested) { play(reason: .remotePlayCommand) }
     }
 
     package func handleRemoteToggleCommand() {

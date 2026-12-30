@@ -94,10 +94,11 @@ nonisolated private let unsettledPresses: [UnsettledPressCase] =
         UnsettledPressCase(situation: situation, deliveries: [.view, .remoteToggle], events: ["stop"], keepsPlaying: false),
         UnsettledPressCase(situation: situation, deliveries: [.remotePause, .view], events: ["stop"], keepsPlaying: false),
         UnsettledPressCase(situation: situation, deliveries: [.view, .remotePause], events: ["stop"], keepsPlaying: false),
-        // The system showed play and sent play, so the start goes on, whichever arrives first.
-        UnsettledPressCase(situation: situation, deliveries: [.remotePlay, .view], events: ["play"], keepsPlaying: true),
-        UnsettledPressCase(situation: situation, deliveries: [.view, .remotePlay], events: ["stop", "play"], keepsPlaying: true),
-        UnsettledPressCase(situation: situation, deliveries: [.view, .remotePlay, .remotePlay], events: ["stop", "play"], keepsPlaying: true),
+        // The system may show paused and send play, but the press still cancels the start and it stays stopped.
+        // A remote play that comes first has already restarted the stream, so its event stands.
+        UnsettledPressCase(situation: situation, deliveries: [.remotePlay, .view], events: ["play", "stop"], keepsPlaying: false),
+        UnsettledPressCase(situation: situation, deliveries: [.view, .remotePlay], events: ["stop"], keepsPlaying: false),
+        UnsettledPressCase(situation: situation, deliveries: [.view, .remotePlay, .remotePlay], events: ["stop"], keepsPlaying: false),
     ] } + [
         UnsettledPressCase(situation: .errored, deliveries: [.remotePause, .view], events: ["stop"], keepsPlaying: false),
         UnsettledPressCase(situation: .errored, deliveries: [.view, .remotePause], events: ["play"], keepsPlaying: true),
