@@ -18,6 +18,7 @@
 //
 
 import Foundation
+import Synchronization
 import Testing
 import Concerts
 import ConcertsTesting
@@ -163,17 +164,28 @@ struct ConcertEntityQueryTests {
         }
     }
 
-    @Test("the zero-argument query fetches by id when the window fetch fails")
-    func defaultQuerySurvivesFailedWindowFetch() async throws {
+    @Test("a large batch reports a failed window fetch instead of requesting every id")
+    func defaultQueryReportsFailedWindowFetch() async throws {
         let fetcher = ScriptedConcertsFetcher(
             window: .failure(URLError(.timedOut)),
             byID: Dictionary(uniqueKeysWithValues: (1...6).map { ($0, .success(.stub(id: $0))) })
         )
         let ids = try (1...6).map { try #require(ConcertID(concertID: $0)) }
 
+        await #expect(throws: URLError(.timedOut)) {
+            try await makeDefaultQuery(fetcher).entities(for: ids)
+        }
+    }
+
+    @Test("ids missing from the window are fetched at most five at a time")
+    func defaultQueryCapsConcurrentLookups() async throws {
+        let fetcher = InFlightCountingFetcher()
+        let ids = try (1...20).map { try #require(ConcertID(concertID: $0)) }
+
         let entities = try await makeDefaultQuery(fetcher).entities(for: ids)
 
         #expect(entities.map(\.id) == ids)
+        #expect(fetcher.mostInFlight <= 5)
     }
 
     @Test("in the widget process, ids and suggestions both report the failure")
@@ -222,5 +234,27 @@ private struct ScriptedConcertsFetcher: ConcertsFetching {
     func fetchConcert(id: Int) async throws -> Concert {
         guard let result = byID[id] else { throw HTTPStatusError(statusCode: 404) }
         return try result.get()
+    }
+}
+
+/// Has an empty window, and records the most by-id lookups that overlapped.
+private final class InFlightCountingFetcher: ConcertsFetching {
+    private let counts = Mutex((current: 0, most: 0))
+
+    var mostInFlight: Int { counts.withLock { $0.most } }
+
+    func fetchConcerts(curated: Bool, from: Date?, to: Date?, page: Int, limit: Int) async throws -> ConcertsResponse {
+        .window([])
+    }
+
+    func fetchConcert(id: Int) async throws -> Concert {
+        counts.withLock {
+            $0.current += 1
+            $0.most = max($0.most, $0.current)
+        }
+        // Long enough for every lookup the query starts together to overlap.
+        try await Task.sleep(for: .milliseconds(20))
+        counts.withLock { $0.current -= 1 }
+        return .stub(id: id)
     }
 }
