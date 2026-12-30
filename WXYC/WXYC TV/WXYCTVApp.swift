@@ -37,7 +37,9 @@ struct WXYCTVApp: App {
             ContentView(playbackController: AudioPlayerController.shared)
                 .environment(\.playlistService, playlistService)
         }
-        .onChange(of: scenePhase, initial: true) { _, newPhase in
+        // Not `initial: true`: a launch can pass through `.background` while `PlayerPage` starts
+        // playback, which would record a background CPU session for an app that is on screen.
+        .onChange(of: scenePhase) { _, newPhase in
             AudioPlayerController.shared.scenePhaseDidChange(to: newPhase)
         }
     }
