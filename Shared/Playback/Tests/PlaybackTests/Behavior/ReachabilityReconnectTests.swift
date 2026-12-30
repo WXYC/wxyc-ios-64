@@ -148,6 +148,27 @@ struct ReachabilityReconnectTests {
         fixture.controller.tearDown(reason: .test)
     }
 
+    #if os(iOS)
+    /// The pattern has no attempt running while the path is down, only the wait for it.
+    @Test("Returning to the app leaves a holding pattern that is waiting for the network alone")
+    func foregroundLeavesAnIdleHoldingPatternAlone() async throws {
+        let fixture = Self.makeFixture(initialSatisfied: false)
+        defer { fixture.controller.tearDown(reason: .test) }
+        await Self.driveIntoHoldingPattern(fixture)
+        // Let the first timed attempt wake, find the path down, and finish.
+        try await Task.sleep(for: .milliseconds(400))
+        try #require(fixture.controller.debugState.holdingPatternEngaged)
+        let playCalls = fixture.mockPlayer.playCallCount
+
+        fixture.controller.handleAppDidEnterBackground()
+        fixture.controller.handleAppWillEnterForeground()
+        await Self.waitForAsync()
+
+        #expect(fixture.mockPlayer.playCallCount == playCalls)
+        #expect(fixture.controller.debugState.holdingPatternEngaged)
+    }
+    #endif
+
     // MARK: - Test 2: retries promptly on the → satisfied edge
 
     @Test("A → satisfied transition fires a pending holding-pattern reconnect promptly")

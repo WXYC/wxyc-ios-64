@@ -27,7 +27,7 @@ struct PlaybackInterruptionRouteHandlerTests {
 
     // MARK: - Fixture
 
-    /// Records every hook invocation and lets a test drive `playbackIntended` /
+    /// Records every hook invocation and lets a test drive `hasLivePlayRequest` /
     /// `wasPlayingBeforeRouteDisconnect` as controllable state, mirroring how
     /// a real controller would wire the component. Conforms to
     /// `PlaybackInterruptionContext` directly (#804), the same way
@@ -37,7 +37,7 @@ struct PlaybackInterruptionRouteHandlerTests {
         let notificationCenter = NotificationCenter()
         let analytics = MockStructuredAnalytics()
 
-        var playbackIntended = false
+        var hasLivePlayRequest = false
         var isStartAwaitingSessionActivation = false
         var sessionID: String? = "session-1"
         var playbackDuration: TimeInterval = 42
@@ -81,7 +81,7 @@ struct PlaybackInterruptionRouteHandlerTests {
     /// reference — rather than the state a context carries.
     @MainActor
     private final class NoOpContext: PlaybackInterruptionContext {
-        var playbackIntended = false
+        var hasLivePlayRequest = false
         var isStartAwaitingSessionActivation = false
         var sessionID: String?
         var playbackDuration: TimeInterval = 0
@@ -96,7 +96,7 @@ struct PlaybackInterruptionRouteHandlerTests {
     func interruptionBeganWhilePlayingStops() {
         let fixture = Fixture()
         _ = fixture.handler
-        fixture.playbackIntended = true
+        fixture.hasLivePlayRequest = true
 
         fixture.postInterruption(type: .began)
 
@@ -112,7 +112,7 @@ struct PlaybackInterruptionRouteHandlerTests {
     func interruptionBeganWhileNotPlayingIsNoOp() {
         let fixture = Fixture()
         _ = fixture.handler
-        fixture.playbackIntended = false
+        fixture.hasLivePlayRequest = false
 
         fixture.postInterruption(type: .began)
 
@@ -124,12 +124,12 @@ struct PlaybackInterruptionRouteHandlerTests {
     func onWillStopFiresBeforeSharedCaptureOnlyWhilePlaying() {
         let fixture = Fixture()
         _ = fixture.handler
-        fixture.playbackIntended = true
+        fixture.hasLivePlayRequest = true
 
         fixture.postInterruption(type: .began)
         #expect(fixture.willStopForPlaybackCount == 1)
 
-        fixture.playbackIntended = false
+        fixture.hasLivePlayRequest = false
         fixture.postInterruption(type: .began)
         #expect(fixture.willStopForPlaybackCount == 1, "Must not fire when nothing was playing to stop")
     }
@@ -139,11 +139,11 @@ struct PlaybackInterruptionRouteHandlerTests {
         let fixture = Fixture()
         _ = fixture.handler
 
-        fixture.playbackIntended = false
+        fixture.hasLivePlayRequest = false
         fixture.postInterruption(type: .began)
         #expect(fixture.interruptionBeganHandledCount == 1)
 
-        fixture.playbackIntended = true
+        fixture.hasLivePlayRequest = true
         fixture.postInterruption(type: .began)
         #expect(fixture.interruptionBeganHandledCount == 2)
     }
@@ -152,7 +152,7 @@ struct PlaybackInterruptionRouteHandlerTests {
     func interruptionLeavesADeferredStartStanding(shouldResume: Bool) {
         let fixture = Fixture()
         _ = fixture.handler
-        fixture.playbackIntended = true
+        fixture.hasLivePlayRequest = true
         fixture.isStartAwaitingSessionActivation = true
 
         fixture.postInterruption(type: .began)
@@ -170,7 +170,7 @@ struct PlaybackInterruptionRouteHandlerTests {
     func interruptionEndedWithShouldResumeResumes() {
         let fixture = Fixture()
         _ = fixture.handler
-        fixture.playbackIntended = true
+        fixture.hasLivePlayRequest = true
         fixture.postInterruption(type: .began)
 
         fixture.postInterruption(type: .ended, options: .shouldResume)
@@ -183,7 +183,7 @@ struct PlaybackInterruptionRouteHandlerTests {
     func interruptionEndedWithoutShouldResumeCallsFallback() {
         let fixture = Fixture()
         _ = fixture.handler
-        fixture.playbackIntended = true
+        fixture.hasLivePlayRequest = true
         fixture.postInterruption(type: .began)
 
         fixture.postInterruption(type: .ended, options: [])
@@ -208,7 +208,7 @@ struct PlaybackInterruptionRouteHandlerTests {
     func wasPlayingBeforeInterruptionClearedAfterEnded() {
         let fixture = Fixture()
         _ = fixture.handler
-        fixture.playbackIntended = true
+        fixture.hasLivePlayRequest = true
         fixture.postInterruption(type: .began)
         fixture.postInterruption(type: .ended, options: .shouldResume)
         #expect(fixture.playCalls == [.resumeAfterInterruption])
@@ -224,7 +224,7 @@ struct PlaybackInterruptionRouteHandlerTests {
     func oldDeviceUnavailableWhilePlayingStops() {
         let fixture = Fixture()
         _ = fixture.handler
-        fixture.playbackIntended = true
+        fixture.hasLivePlayRequest = true
 
         fixture.postRouteChange(reason: .oldDeviceUnavailable)
 
@@ -240,7 +240,7 @@ struct PlaybackInterruptionRouteHandlerTests {
         let fixture = Fixture()
         _ = fixture.handler
         fixture.wasPlayingBeforeRouteDisconnect = true
-        fixture.playbackIntended = false
+        fixture.hasLivePlayRequest = false
 
         fixture.postRouteChange(reason: .oldDeviceUnavailable)
 

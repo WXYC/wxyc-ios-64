@@ -25,13 +25,16 @@ import Foundation
 /// each existing call site threads through.
 @MainActor
 package protocol PlaybackInterruptionContext: AnyObject {
-    /// Whether a play request stands: from `play(reason:)` until a teardown, through
-    /// connecting, stalls, reconnects and errors.
+    /// Whether a play request stands that can still produce audio by itself: playing,
+    /// connecting, stalled, or errored with a reconnect still to come.
     ///
     /// Not `isPlaying`, which is false while a reconnect is under way, and not
-    /// `isPlaybackRequested`, which is false for an errored player. Audio can come back
-    /// by itself in both, so an interruption or unplug has to stop both.
-    var playbackIntended: Bool { get }
+    /// `isPlaybackRequested`, which is false for an errored player even if it is about to
+    /// be retried. An interruption or unplug has to stop both. A player that has settled
+    /// in an error does not count: the control already shows play, so stopping it would
+    /// report a pause for a listen that had ended, and resuming it would start audio
+    /// nobody asked for.
+    var hasLivePlayRequest: Bool { get }
 
     /// Whether a requested start is still waiting for the audio session, so the player
     /// has not been started. The end of an interruption is what starts it.

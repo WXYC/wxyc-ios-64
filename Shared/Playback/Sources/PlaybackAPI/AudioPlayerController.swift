@@ -325,10 +325,7 @@ public final class AudioPlayerController {
     /// than exposed as an anonymous closure pair.
     package var wasPlayingBeforeRouteDisconnect = false
     /// Tracks if we intend to be playing (survives transient state changes)
-    ///
-    /// The getter is `package` so `PlaybackInterruptionRouteHandler` can read it
-    /// through `PlaybackInterruptionContext`.
-    package private(set) var playbackIntended = false
+    private var playbackIntended = false
     /// Whether a deferred deactivation is currently in flight. `audioSessionActivated`
     /// can't serve this role: it stays set until the handback is confirmed, so a
     /// second `stop()` (or a background transition) would otherwise stack a
@@ -420,6 +417,9 @@ public final class AudioPlayerController {
 
     // Exponential backoff for reconnection
     @ObservationIgnored internal var backoffTimer: ExponentialBackoff
+    /// The live reconnect attempt, from the ramp or the holding pattern; nil when there
+    /// is none. A task that finishes clears this itself. Anything replacing the task
+    /// cancels it first, so a task that was not cancelled is still the current one.
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
 
     // Reachability-gated reconnect (#517). The signal gates and accelerates the
@@ -1802,7 +1802,9 @@ public final class AudioPlayerController {
             cpuAggregator?.transitionContext(to: .foreground)
         }
         if playbackIntended {
-            if (playerState == .idle || playerState.isError) && reconnectTask == nil {
+            // An engaged holding pattern has no task while it waits for the network
+            // to return, but it is still going to reconnect.
+            if (playerState == .idle || playerState.isError) && reconnectTask == nil && !holdingPatternEngaged {
                 // Genuinely stranded: playback is intended but the player is idle
                 // or in a terminal error and no reconnect is in flight — e.g. a
                 // session activation was deferred (CannotInterruptOthers) while
@@ -2244,6 +2246,7 @@ extension AudioPlayerController {
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self.reconnectTask = nil } }
 
             if self.player.isPlaying {
                 Log(.info, category: .playback, "Already playing, cancelling reconnect")
@@ -2354,6 +2357,7 @@ extension AudioPlayerController {
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self.reconnectTask = nil } }
 
             // Intent dropped (stop / play-abort) — close the CPU session and
             // leave the holding pattern. `endSession` is idempotent, so the
@@ -2708,10 +2712,18 @@ extension AudioPlayerController {
 
 #if os(iOS) || os(tvOS)
 /// `tearDown(reason:)` and `play(reason:)` already satisfy this protocol via the
-/// members declared above — `playbackIntended`, `sessionID`, `playbackDuration`, and
+/// members declared above — `sessionID`, `playbackDuration`, and
 /// `wasPlayingBeforeRouteDisconnect` needed their access level widened from
 /// `private` to `package` to be readable through it.
 extension AudioPlayerController: PlaybackInterruptionContext {
+    /// An armed startup watchdog counts as well as a reconnect: it covers a play made
+    /// after an error that is still waiting for the audio session, when the player has
+    /// not been started and so still reports the old error.
+    package var hasLivePlayRequest: Bool {
+        isPlaybackRequested || (playbackIntended
+            && (reconnectTask != nil || holdingPatternEngaged || startupWatchdogTask != nil))
+    }
+
     /// True only while the deferral holds a play to start. A reconnect whose
     /// activation was deferred leaves `pendingPlaybackReason` nil, and is torn down
     /// by an interruption like any other reconnect.
