@@ -17,6 +17,7 @@ import Foundation
 import Testing
 import Concerts
 import ConcertsTesting
+import Core
 @testable import WXYCIntents
 #if !os(watchOS) && !os(tvOS)
 import CoreSpotlight
@@ -116,6 +117,21 @@ struct ConcertEntityTests {
         let titleString = String(localized: representation.title)
 
         #expect(titleString == "Chuquimamani-Condori")
+    }
+
+    @Test("the display subtitle leads with the station-zone day, so two nights at one venue differ")
+    func displayRepresentationSubtitleCarriesDate() throws {
+        let venue = Venue.stub(name: "Cat's Cradle", city: "Carrboro", state: "NC")
+        let secondNight = try #require(
+            Calendar.wxycStation.date(byAdding: .day, value: 1, to: Concert.defaultStartsOn)
+        )
+
+        let subtitles = try [Concert.defaultStartsOn, secondNight].map { startsOn in
+            let entity = try #require(ConcertEntity(concert: .stub(venue: venue, startsOn: startsOn)))
+            return String(localized: try #require(entity.displayRepresentation.subtitle))
+        }
+
+        #expect(subtitles == ["Sat, Aug 1 · Cat's Cradle — Carrboro, NC", "Sun, Aug 2 · Cat's Cradle — Carrboro, NC"])
     }
 
     #if !os(watchOS) && !os(tvOS)

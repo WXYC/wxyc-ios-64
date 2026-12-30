@@ -80,6 +80,10 @@ public struct ConcertEntity: AppEntity {
     /// `contentDescription` share it without re-formatting.
     public let subtitleText: String
 
+    /// The show's day in the station zone, e.g. "Sat, Aug 1": what tells apart
+    /// two nights by the same artist at the same venue in a picker.
+    public let dateLabel: String
+
     /// Event/promo poster image — surfaced as the Spotlight thumbnail so
     /// results carry poster art rather than a placeholder glyph, mirroring
     /// `PlaycutEntity.artworkURL`.
@@ -94,7 +98,7 @@ public struct ConcertEntity: AppEntity {
     public var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(
             title: "\(headlinerName)",
-            subtitle: "\(subtitleText)"
+            subtitle: "\(dateLabel) · \(subtitleText)"
         )
     }
 
@@ -107,6 +111,7 @@ public struct ConcertEntity: AppEntity {
         self.id = id
         self.startsOn = concert.startsOn
         self.subtitleText = "\(concert.venue.name) — \(concert.venue.cityAndState)"
+        self.dateLabel = BoxOfficeTicketPresenter(concert).dateLabel
         self.imageURL = concert.imageURL
         self.headlinerName = concert.headlineName
         self.venueName = concert.venue.name
