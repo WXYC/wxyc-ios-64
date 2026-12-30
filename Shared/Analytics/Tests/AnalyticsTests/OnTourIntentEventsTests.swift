@@ -130,7 +130,7 @@ struct OnTourIntentEventsTests {
 
     @Test(
         "Every way the add-to-calendar flow can end is one event with an outcome",
-        arguments: ["requested", "denied", "cancelled", "saved", "failed"]
+        arguments: ["requested", "denied", "cancelled", "saved", "failed", "show_cancelled"]
     )
     func calendarFlowOutcomes(_ outcome: String) throws {
         // Replaces `concert_calendar_added`, which only ever fired on a save and

@@ -90,6 +90,23 @@ struct AddConcertToCalendarQueryTests {
         #expect(store.requestAccessCallCount == 0)
     }
 
+    @Test("doesn't request access or save when the show was cancelled")
+    func cancelledConcertDoesNotSave() async throws {
+        let concert = Concert.stub(id: 4821, status: .cancelled)
+        let fetcher = StubConcertsFetcher(pages: [], concertsByID: [4821: concert])
+        let store = SpyCalendarEventSaving(accessGranted: true)
+
+        let outcome = await AddConcertToCalendarQuery.resolveAndSave(
+            concertID: 4821,
+            fetcher: fetcher,
+            calendarStore: store
+        )
+
+        #expect(outcome == .concertCancelled(concert))
+        #expect(store.savedEvent == nil)
+        #expect(store.requestAccessCallCount == 0)
+    }
+
     @Test("returns .saveFailed with the mapped title when the save itself throws")
     func saveFailurePropagatesTitle() async throws {
         let concert = Concert.stub(id: 4821, headliningArtistRaw: "Jessica Pratt")
