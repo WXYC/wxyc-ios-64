@@ -55,18 +55,21 @@ public enum MusicService: String, Sendable, CaseIterable, Codable {
         }
     }
 
-    /// Whether `url`'s host is genuinely under one of ``apexHosts`` — either an
+    /// Whether `url` is an http(s) URL whose host is genuinely under one of ``apexHosts`` — either an
     /// exact match or a subdomain (`host == apex || host.hasSuffix(".\(apex)")`),
     /// case-folded.
     ///
     /// A `nil` URL, a URL with no host (e.g. a bare custom-scheme URI), or a
     /// host that merely *contains* the apex domain as a substring
     /// (`spotify.com.evil.example`, `spotify.company.example`) never matches.
+    /// Neither does a URL with a matching host but another scheme or none
+    /// (`soundcloud://soundcloud.com/track`, `//soundcloud.com/track`): the links
+    /// this gates are web pages, and presenting any other URL in Safari crashes.
     /// This is the host-gate backing `StreamingButton`: a streaming field's URL
     /// is only trusted for a given service when this returns `true` for it —
     /// WXYC/wxyc-ios-64#563.
     public func matchesHost(of url: URL?) -> Bool {
-        guard let host = url?.host?.lowercased(), !apexHosts.isEmpty else { return false }
+        guard let url, url.isHTTPOrHTTPS, let host = url.host?.lowercased() else { return false }
         return apexHosts.contains { apex in
             host == apex || host.hasSuffix(".\(apex)")
         }
