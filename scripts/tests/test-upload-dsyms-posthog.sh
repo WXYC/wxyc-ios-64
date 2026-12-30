@@ -7,8 +7,9 @@
 #
 # The contract is warn-never-fail: whatever goes wrong — no posthog-cli, no API
 # key, a rejected upload — the script prints a `warning:` line and exits 0, and
-# the build continues. The stub posthog-cli records its argv and whether the
-# API key reached it, never the key itself.
+# the build continues. A build with no dSYMs (every Debug build) prints a
+# `note:` and never calls the CLI (#1206). The stub posthog-cli records its argv
+# and whether the API key reached it, never the key itself.
 #
 # HOME is always a throwaway directory so a developer's real
 # ~/.posthog-cli.env cannot decide the outcome of any case.
@@ -34,6 +35,14 @@ trap 'rm -rf "$FIXTURE"' EXIT
 
 DSYM_DIR="$FIXTURE/dsyms"
 mkdir -p "$DSYM_DIR/WXYC.app.dSYM/Contents/Resources/DWARF"
+
+# The build settings the release flags come from, as Xcode exports them.
+RELEASE_ENV=(
+    "DWARF_DSYM_FILE_NAME=WXYC.app.dSYM"
+    "PRODUCT_BUNDLE_IDENTIFIER=org.wxyc.iphoneapp"
+    "MARKETING_VERSION=3.2.2"
+    "CURRENT_PROJECT_VERSION=7"
+)
 
 # Stub posthog-cli. Records argv, the project ID, and whether the key reached
 # it (and whether it equals $EXPECTED_KEY) without ever writing the key out.
@@ -73,6 +82,7 @@ new_case() {
     CASE_SEARCH_DIRS=""
     CASE_KEY=""
     EXPECTED_KEY="env-key"
+    CASE_BUILD_ENV=("DWARF_DSYM_FOLDER_PATH=$DSYM_DIR" "${RELEASE_ENV[@]}")
 }
 
 write_env_file() {
@@ -87,12 +97,11 @@ run_script() {
     env -i \
         PATH="$CASE_BIN:/usr/bin:/bin:/usr/sbin:/sbin" \
         HOME="$CASE_HOME" \
-        DWARF_DSYM_FOLDER_PATH="$DSYM_DIR" \
         POSTHOG_CLI_SEARCH_DIRS="$CASE_SEARCH_DIRS" \
         STUB_LOG="$STUB_LOG" \
         STUB_FAIL="$STUB_FAIL" \
         EXPECTED_KEY="$EXPECTED_KEY" \
-        "${key[@]}" \
+        "${key[@]}" "${CASE_BUILD_ENV[@]}" \
         /bin/zsh "$REAL_SCRIPT" 2>&1
 }
 
@@ -141,8 +150,44 @@ new_case "upload-shape"
 make_stub
 CASE_KEY="env-key"
 OUT=$(run_script); RC=$?
-expect_contains "upload argv is exactly dsym upload --directory <dir> --include-source" "$(<"$STUB_LOG")" "argv: dsym upload --directory $DSYM_DIR --include-source"$'\n'
+expect_contains "upload argv is exactly the directory, the source flag and the release" "$(<"$STUB_LOG")" "argv: dsym upload --directory $DSYM_DIR --include-source --main-dsym WXYC.app.dSYM --release-name org.wxyc.iphoneapp --release-version 3.2.2 --build 7"$'\n'
 expect_contains "the project ID is exported" "$(<"$STUB_LOG")" "POSTHOG_CLI_PROJECT_ID=134292"
+
+# An empty value would name a release that no event carries, so the flag is
+# left out instead.
+for setting flag in \
+    DWARF_DSYM_FILE_NAME --main-dsym \
+    PRODUCT_BUNDLE_IDENTIFIER --release-name \
+    MARKETING_VERSION --release-version \
+    CURRENT_PROJECT_VERSION --build; do
+    new_case "no-$setting"
+    make_stub
+    CASE_KEY="env-key"
+    CASE_BUILD_ENV=("${(@)CASE_BUILD_ENV:#${setting}=*}" "${setting}=")
+    OUT=$(run_script); RC=$?
+    expect_exit "an empty $setting exits 0" "$RC" "0" "$OUT"
+    expect_contains "an empty $setting still uploads" "$(<"$STUB_LOG")" "argv: dsym upload --directory $DSYM_DIR"
+    expect_not_contains "an empty $setting leaves out $flag" "$(<"$STUB_LOG")" " $flag"
+done
+
+# posthog-cli exits 0 when it finds nothing to upload, so without the guard
+# these cases would report an upload that never happened.
+mkdir -p "$FIXTURE/no-dsyms"
+for name folder in \
+    unset "" \
+    empty "DWARF_DSYM_FOLDER_PATH=" \
+    no-bundles "DWARF_DSYM_FOLDER_PATH=$FIXTURE/no-dsyms" \
+    missing "DWARF_DSYM_FOLDER_PATH=$FIXTURE/no-such-folder"; do
+    new_case "dsyms-$name"
+    make_stub
+    CASE_KEY="env-key"
+    CASE_BUILD_ENV=(${folder:+"$folder"} "${RELEASE_ENV[@]}")
+    OUT=$(run_script); RC=$?
+    expect_exit "a dSYM folder that is $name exits 0" "$RC" "0" "$OUT"
+    expect_contains "a dSYM folder that is $name prints a skip note" "$OUT" "skipping PostHog debug symbol upload"
+    expect_not_contains "a dSYM folder that is $name is not a warning" "$OUT" "warning:"
+    expect_eq "a dSYM folder that is $name calls nothing" "$(<"$STUB_LOG")" ""
+done
 
 new_case "upload-fails"
 make_stub
@@ -150,7 +195,6 @@ CASE_KEY="env-key"
 STUB_FAIL=1
 OUT=$(run_script); RC=$?
 expect_exit "a rejected upload exits 0" "$RC" "0" "$OUT"
-expect_contains "a rejected upload warns" "$OUT" "warning:"
-expect_contains "the warning carries the CLI's message" "$OUT" "upload rejected"
+expect_contains "the warning line carries the CLI's stderr" "$(print -r -- "$OUT" | grep '^warning:')" "upload rejected"
 
 summarize

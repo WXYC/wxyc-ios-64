@@ -11,8 +11,12 @@
 # the only upload, so a release whose archive log carries that warning reports
 # crashes without function names until its dSYMs are uploaded by hand.
 #
+# A build with no dSYMs, which is every Debug build, prints a `note:` instead.
+#
 # Environment:
 #   DWARF_DSYM_FOLDER_PATH   supplied by Xcode; the folder holding this build's dSYMs
+#   DWARF_DSYM_FILE_NAME, PRODUCT_BUNDLE_IDENTIFIER, MARKETING_VERSION,
+#   CURRENT_PROJECT_VERSION  supplied by Xcode; name the release (see below)
 #   POSTHOG_CLI_API_KEY      optional; read from ~/.posthog-cli.env when unset,
 #                            because Xcode.app does not inherit a shell's environment
 #   POSTHOG_CLI_SEARCH_DIRS  optional, colon-separated; prefixes to check for
@@ -57,9 +61,41 @@ if [[ -z "${POSTHOG_CLI_API_KEY:-}" ]]; then
     exit 0
 fi
 
+# posthog-cli exits 0 when it finds nothing to upload, so check for dSYMs first:
+# otherwise the closing note would report an upload that never happened.
+dsym_folder="${DWARF_DSYM_FOLDER_PATH:-}"
+missing_dsyms=""
+if [[ -z "$dsym_folder" ]]; then
+    missing_dsyms="DWARF_DSYM_FOLDER_PATH is not set"
+elif [[ ! -d "$dsym_folder" ]]; then
+    missing_dsyms="${dsym_folder} does not exist"
+else
+    dsym_bundles=("$dsym_folder"/*.dSYM(N))
+    if (( ${#dsym_bundles} == 0 )); then
+        missing_dsyms="no .dSYM bundles in ${dsym_folder}"
+    fi
+fi
+
+if [[ -n "$missing_dsyms" ]]; then
+    echo "note: ${missing_dsyms}; skipping PostHog debug symbol upload"
+    exit 0
+fi
+
+# The release must be the one PostHog's iOS SDK stamps on every event: the
+# bundle identifier ($app_namespace), CFBundleShortVersionString ($app_version)
+# and CFBundleVersion ($app_build). The Info.plist takes both versions from
+# these build settings. Without the flags posthog-cli would read the dSYM's own
+# Info.plist, whose bundle identifier is not the app's. A setting with no value
+# leaves its flag out.
+release_flags=()
+[[ -n "${DWARF_DSYM_FILE_NAME:-}" ]] && release_flags+=(--main-dsym "$DWARF_DSYM_FILE_NAME")
+[[ -n "${PRODUCT_BUNDLE_IDENTIFIER:-}" ]] && release_flags+=(--release-name "$PRODUCT_BUNDLE_IDENTIFIER")
+[[ -n "${MARKETING_VERSION:-}" ]] && release_flags+=(--release-version "$MARKETING_VERSION")
+[[ -n "${CURRENT_PROJECT_VERSION:-}" ]] && release_flags+=(--build "$CURRENT_PROJECT_VERSION")
+
 # stderr is captured so the failure rides on the one `warning:` line Xcode shows.
 {
-    upload_error=$("$posthog_cli" dsym upload --directory "${DWARF_DSYM_FOLDER_PATH:-}" --include-source 2>&1 >&3 3>&-)
+    upload_error=$("$posthog_cli" dsym upload --directory "$dsym_folder" --include-source "${release_flags[@]}" 2>&1 >&3 3>&-)
     upload_status=$?
 } 3>&1
 
