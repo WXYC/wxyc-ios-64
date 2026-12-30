@@ -28,17 +28,17 @@ struct AnalyticsBootstrapTests {
     }
 
     #if !os(watchOS) && !os(visionOS)
-    @Test("error-tracking policy turns crash autocapture off (PD5)")
-    func errorTrackingPolicyTurnsCrashAutocaptureOff() {
-        // Sentry's crash handler stays installed during the dual run, so PostHog must not install
-        // a second one. Start from `true` so the test proves the policy sets the flag rather than
-        // relying on the SDK default. The property does not exist on watchOS or visionOS.
+    @Test("error-tracking policy turns crash autocapture on")
+    func errorTrackingPolicyTurnsCrashAutocaptureOn() {
+        // PostHog's handler is the only crash reporter on iOS and tvOS. Start from `false` so the
+        // test proves the policy sets the flag rather than relying on the SDK default. The
+        // property does not exist on watchOS or visionOS.
         let config = PostHogConfig(apiKey: "test-key", host: "https://example.invalid")
-        config.errorTrackingConfig.autoCapture = true
+        config.errorTrackingConfig.autoCapture = false
 
         AnalyticsBootstrap.applyErrorTrackingPolicy(to: config)
 
-        #expect(config.errorTrackingConfig.autoCapture == false)
+        #expect(config.errorTrackingConfig.autoCapture == true)
     }
     #endif
 

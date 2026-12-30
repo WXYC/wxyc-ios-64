@@ -2,8 +2,8 @@
 //  MetricKitDiagnosticMapper.swift
 //  Analytics
 //
-//  Maps the JSON representation of an MXHangDiagnostic or MXCrashDiagnostic to
-//  a PostHog `$exception` event. Works on JSON so fixtures can stand in for
+//  Maps the JSON representation of an MXHangDiagnostic to a PostHog
+//  `$exception` event. Works on JSON so fixtures can stand in for
 //  MetricKit payloads, which cannot be constructed in tests.
 //
 //  Created by Jake Bromberg on 10/18/26.
@@ -12,7 +12,7 @@
 
 import Foundation
 
-/// Builds PostHog `$exception` events from MetricKit diagnostics.
+/// Builds PostHog `$exception` events from MetricKit hang diagnostics.
 ///
 /// The frame and debug-image shapes follow what posthog-ios's own crash processor emits
 /// (`PostHogStackFrame` and `PostHogBinaryImageInfo`), because PostHog's error-tracking
@@ -21,13 +21,8 @@ import Foundation
 /// They are not identical: these frames also carry `image_uuid`, which posthog-ios frames do
 /// not, and these debug images carry no `image_size`, which posthog-ios images do.
 public enum MetricKitDiagnosticMapper {
-    public enum Kind: String, Sendable {
-        case hang
-        case crash
-    }
-
     /// The most frames one stack carries by default: a backstop that keeps the frames nearest
-    /// the crash or hang site and drops the oldest ones.
+    /// the hang site and drops the oldest ones.
     ///
     /// The default cannot trigger on a real payload. Each frame nests two JSON levels deep (an
     /// object inside its parent's `subFrames` array), and `JSONSerialization` rejects JSON nested
@@ -35,24 +30,19 @@ public enum MetricKitDiagnosticMapper {
     /// that diagnostic is dropped at parse time.
     public static let maxFrames = 256
 
-    /// Builds an ``ExceptionEvent`` from one diagnostic's `jsonRepresentation()`.
+    /// Builds an ``ExceptionEvent`` from one hang diagnostic's `jsonRepresentation()`.
     ///
-    /// The stack is the attributed thread's (the first thread when none is attributed). A crash
-    /// thread's call stack is a single chain, so the stack is that thread's full backtrace. A hang
-    /// thread's call stack is a tree of samples, so the stack follows the most-sampled sub-frame
-    /// at each level. PostHog wants frames oldest first, with the crash or hang site last. A hang
-    /// stack already runs that way. A crash stack runs the other way: its root frame is the crash
-    /// site and its sub-frames walk out to dyld's `start`, so the mapper reverses it. Other threads
-    /// are not sent.
+    /// The stack is the attributed thread's (the first thread when none is attributed). Its call
+    /// stack is a tree of samples, so the stack follows the most-sampled sub-frame at each level.
+    /// PostHog wants frames oldest first, with the hang site last, and the tree already runs that
+    /// way. Other threads are not sent.
     /// - Parameters:
-    ///   - kind: Whether the JSON is a hang or a crash diagnostic.
     ///   - json: The diagnostic's `jsonRepresentation()`.
     ///   - appBinaryName: The app's executable name. Frames in that binary are marked `in_app`.
     ///   - period: The payload's time range, which is when the diagnostic happened.
     ///   - maxFrames: The most frames the stack carries; see ``maxFrames``.
     /// - Returns: `nil` when the JSON is malformed or carries no call stack.
     public static func event(
-        kind: Kind,
         json: Data,
         appBinaryName: String? = nil,
         period: DateInterval? = nil,
@@ -75,15 +65,14 @@ public enum MetricKitDiagnosticMapper {
         guard !rawFrames.isEmpty else {
             return nil
         }
-        if kind == .crash {
-            rawFrames.reverse()
-        }
         let frames = rawFrames.suffix(maxFrames).map { Frame($0) }
 
         let metaData = root["diagnosticMetaData"] as? [String: Any] ?? [:]
         let exception: [String: any Sendable] = [
-            "type": kind == .hang ? "AppHang" : "Crash",
-            "value": value(kind: kind, metaData: metaData),
+            "type": "AppHang",
+            // Only what identifies the failure, so one hang site groups into one issue; per-occurrence
+            // details go in `properties(metaData:period:)`.
+            "value": "App hang",
             "mechanism": ["type": "metrickit", "handled": false, "synthetic": false] as [String: any Sendable],
             "stacktrace": [
                 "type": "raw",
@@ -92,9 +81,9 @@ public enum MetricKitDiagnosticMapper {
         ]
         return ExceptionEvent(
             source: "metrickit",
-            diagnosticKind: kind.rawValue,
-            // A hang the app recovers from is not a crash; only a crash is fatal.
-            level: kind == .crash ? "fatal" : "error",
+            diagnosticKind: "hang",
+            // Not `fatal`: the app may have recovered.
+            level: "error",
             exceptionList: [exception],
             debugImages: debugImages(frames),
             additionalProperties: properties(metaData: metaData, period: period)
@@ -104,10 +93,10 @@ public enum MetricKitDiagnosticMapper {
     // MARK: - Frames
 
     /// One MetricKit frame. The image load address is the frame's address minus its offset
-    /// into the binary's text segment, as Sentry's MetricKit integration derives it, aligned down
-    /// to the 4 KiB page. A caller frame's return address yields the image base plus one byte,
-    /// where a leaf frame yields the base itself, so without the alignment two frames of one binary
-    /// carry different addresses and only one matches the binary's `$debug_images` entry.
+    /// into the binary's text segment, aligned down to the 4 KiB page. A caller frame's return
+    /// address yields the image base plus one byte, where a leaf frame yields the base itself, so
+    /// without the alignment two frames of one binary carry different addresses and only one
+    /// matches the binary's `$debug_images` entry.
     private struct Frame {
         let address: UInt64?
         let binaryName: String?
@@ -177,19 +166,7 @@ public enum MetricKitDiagnosticMapper {
         frame["sampleCount"] as? Int ?? 0
     }
 
-    // MARK: - Exception value and properties
-
-    /// The exception's value. It holds only what identifies the failure, so one hang or crash
-    /// site groups into one issue; per-occurrence details go in ``properties(metaData:period:)``.
-    private static func value(kind: Kind, metaData: [String: Any]) -> String {
-        switch kind {
-        case .hang:
-            return "App hang"
-        case .crash:
-            let reason = metaData["terminationReason"] as? String ?? "Crash"
-            return metaData["signal"].map { "\(reason) (signal \($0))" } ?? reason
-        }
-    }
+    // MARK: - Properties
 
     private static func properties(metaData: [String: Any], period: DateInterval?) -> [String: any Sendable] {
         var result: [String: any Sendable] = [:]

@@ -2,8 +2,8 @@
 //  WXYCApp.swift
 //  WXYC
 //
-//  Main app entry point. Owns one-time `init()` setup (caches, analytics, Sentry,
-//  Siri donation), Scene-level lifecycle observation (scenePhase, review-request,
+//  Main app entry point. Owns one-time `init()` setup (caches, analytics,
+//  error reporting, Siri donation), Scene-level lifecycle observation (scenePhase, review-request,
 //  picker exit), and the Scene wiring. Per-window View-level lifecycle, command
 //  menus, and the background-refresh task body live in their own files.
 //
@@ -25,7 +25,6 @@ import Playback
 import PlaybackCore
 import PlayerHeaderView
 import Playlist
-import Sentry
 import StoreKit
 import SwiftUI
 import Wallpaper
@@ -101,8 +100,7 @@ struct WXYCApp: App {
             analyticsService: StructuredPostHogAnalytics.shared
         ))
 
-        // Sentry and error reporting setup
-        AppBootstrap.setUpSentry()
+        // Error reporting setup
         AppBootstrap.setUpErrorReporting()
         StructuredPostHogAnalytics.shared.capture(AppLaunch(
             hasUsedThemePicker: appState.themePickerState.persistence.hasEverUsedPicker

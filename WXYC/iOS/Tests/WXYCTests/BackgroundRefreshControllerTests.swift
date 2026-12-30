@@ -4,7 +4,7 @@
 //
 //  Regression coverage for #676: BGTaskScheduler.Error(.unavailable) and
 //  .notPermitted are expected, platform-driven no-ops (Simulator, macOS
-//  "Designed for iPad") and must not reach Sentry, while genuine scheduling
+//  "Designed for iPad") and must not be reported, while genuine scheduling
 //  failures still do.
 //
 //  Created by Jake Bromberg on 07/26/26.
@@ -74,7 +74,7 @@ struct BackgroundRefreshControllerTests {
     /// Guards against Info.plist/code drift: if `taskIdentifier` is ever
     /// renamed here without updating `BGTaskSchedulerPermittedIdentifiers`,
     /// every `submit(_:)` call would throw `.notPermitted` in production —
-    /// which, after this fix, is suppressed from Sentry as an expected
+    /// which, after this fix, is suppressed from error reporting as an expected
     /// no-op. Without this test that misconfiguration would silently kill
     /// background refresh for all users rather than surface anywhere.
     @Test("Info.plist declares taskIdentifier as a permitted background task")

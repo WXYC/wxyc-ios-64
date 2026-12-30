@@ -4,7 +4,7 @@
 //
 //  LogDestination that forwards warning and error log messages to PostHog
 //  Logs. Info and debug stay local (info-level lifecycle chatter is ~97% of
-//  volume); breadcrumbs still carry the full trail attached to error events.
+//  volume) and leave the device only with a bug report.
 //
 //  Created by Jake Bromberg on 10/18/26.
 //  Copyright © 2026 WXYC. All rights reserved.

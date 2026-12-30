@@ -55,17 +55,9 @@ AudioStreaming/
 WXYC/Shared/Party Horn/assets/
 worklog/
 
-# Sentry CLI config (contains auth token)
+# Sentry CLI config. The app no longer uses Sentry, but a checkout may still
+# hold this file, and it contains an auth token.
 .sentryclirc
-
-# Local opt-out for the Sentry dSYM upload gate. Must never be committed: it
-# turns the archive failure into a warning, so a committed copy would disable
-# the check for everyone silently, which is the bug the check exists to catch.
-.sentry-dsym-optional
-
-# Tools ci_scripts/install-sentry-cli.sh vendors into the checkout (sentry-cli).
-# Binaries, per-machine, reinstalled on demand.
-.ci-tools/
 
 # Scratch clone used by scripts/regenerate-api-types.sh / verify-api-types.sh
 # (already covered by **/.build/* above; called out explicitly for clarity)

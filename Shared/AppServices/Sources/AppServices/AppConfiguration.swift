@@ -52,9 +52,6 @@ public actor AppConfiguration {
     /// The backend API base URL. This is the only value that must be known at compile time.
     public static let apiBaseUrl = "https://api.wxyc.org"
 
-    /// The Sentry DSN for crash reporting. Safe to embed (Sentry documents that DSNs are not secrets).
-    public static let sentryDsn = "https://cf27cd29a02232e1a0f2682c7138119b@o4510807758143488.ingest.us.sentry.io/4510982175784960"
-
     /// The Keychain access group to scope items to, or `nil` to use the
     /// process default.
     ///

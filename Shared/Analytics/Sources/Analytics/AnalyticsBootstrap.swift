@@ -63,17 +63,22 @@ public enum AnalyticsBootstrap {
         PostHogSDK.shared.register(["Build Configuration": buildType])
     }
 
-    /// Configures PostHog error tracking: crash autocapture is off, so only explicit
-    /// `captureException` calls reach error tracking. Sentry's crash handler stays installed
-    /// during the dual run, and two crash handlers must not compete for the same signals.
+    /// Configures PostHog error tracking: crash autocapture is on, so PostHog's crash handler
+    /// reports each crash as a fatal `$exception` on the next launch. It is the only crash
+    /// reporter in the apps.
     ///
     /// The SDK marks `autoCapture` unavailable on watchOS and visionOS, where it has no crash
-    /// handler to turn off, so the setting is compiled only on the other platforms.
+    /// handler, so the setting is compiled only on the other platforms (iOS, tvOS and macOS) and
+    /// the watch app reports no crashes.
+    ///
+    /// This is the app's half of the switch. The other half is the PostHog project's own
+    /// exception-autocapture setting: the SDK reads it from the remote config, and turning it off
+    /// turns off crash reporting in builds that have already shipped.
     ///
     /// - Parameter config: The configuration `start(apiKey:host:)` passes to `setup`.
     static func applyErrorTrackingPolicy(to config: PostHogConfig) {
         #if !os(watchOS) && !os(visionOS)
-        config.errorTrackingConfig.autoCapture = false
+        config.errorTrackingConfig.autoCapture = true
         #endif
     }
 

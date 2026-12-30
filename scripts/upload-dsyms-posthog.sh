@@ -6,10 +6,10 @@
 # which symbolicates exception stacks server-side. Run by the "Upload Debug
 # Symbols to PostHog" build phase on the WXYC target, on every build.
 #
-# Warn, never fail. Unlike upload-debug-symbols.sh this phase has no strict
-# mode: until release tagging and credentials land (#1167) a missed upload is
-# a `warning:` on every build and the build continues. Every failure path
-# below exits 0.
+# Warn, never fail: a missed upload is a `warning:` on every build, archives
+# included, and the build continues. Every failure path below exits 0. This is
+# the only upload, so a release whose archive log carries that warning reports
+# crashes without function names until its dSYMs are uploaded by hand.
 #
 # Environment:
 #   DWARF_DSYM_FOLDER_PATH   supplied by Xcode; the folder holding this build's dSYMs
@@ -26,7 +26,8 @@ if [ -z "${POSTHOG_CLI_API_KEY:-}" ] && [ -r ~/.posthog-cli.env ]; then set -a; 
 
 export POSTHOG_CLI_PROJECT_ID=134292
 
-# A build phase's PATH omits /opt/homebrew/bin; see upload-debug-symbols.sh.
+# A build phase under Xcode.app gets a PATH without /opt/homebrew/bin, where
+# Homebrew installs on Apple Silicon.
 # `=` and not `:=` so the tests can pass an explicit empty string.
 : ${POSTHOG_CLI_SEARCH_DIRS=/opt/homebrew/bin:/usr/local/bin}
 
