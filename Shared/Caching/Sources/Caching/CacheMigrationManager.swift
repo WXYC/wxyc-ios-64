@@ -124,9 +124,9 @@ public enum CacheMigrationManager {
     ///   `totalSize()`/`clearAll()`, their keys never re-read.
     /// - **Recursion into subdirectories deletes only files bearing the DiskCache
     ///   metadata xattr.** Subdirectories are where foreign subsystems park —
-    ///   Sentry's `io.sentry` envelope queue (holding crash reports from the
-    ///   just-replaced version, not yet uploaded at this point in launch) and
-    ///   NSURLCache's `Cache.db` among them. Ownership is proven per-file by the
+    ///   PLCrashReporter's pending crash report (from the just-replaced version,
+    ///   not yet sent at this point in launch) and NSURLCache's `Cache.db` among
+    ///   them. Ownership is proven per-file by the
     ///   xattr, the same discipline `DiskCache.clearAll()` uses.
     /// - **In-flight temp files are never touched.** Temps carry the ownership
     ///   xattr before their rename; deleting one makes another process's rename

@@ -57,14 +57,14 @@ struct HTTPURLResponseValidationTests {
 
     /// The whole point of `HTTPStatusError` is that a 401 and a 503 stay
     /// distinguishable in diagnostics. The NSError bridge is what PostHog's
-    /// `ErrorEvent` (`nsError.code`/`nsError.domain`) and Sentry's event
-    /// titles (`localizedDescription`) actually record — without explicit
+    /// `ErrorEvent` (`nsError.code`/`nsError.domain`) and `$exception`
+    /// (`localizedDescription`) actually record — without explicit
     /// conformances every status collapses to code 1 with a generic message.
     ///
     /// The error carries a non-nil `retryAfter` so this doubles as the guard
     /// that adding that field perturbs none of `errorCode`/`errorDomain`/
     /// `localizedDescription`: all three are computed from `statusCode` alone,
-    /// and a change in any of them would re-group existing Sentry issues.
+    /// and a change in any of them would re-group existing PostHog issues.
     @Test(arguments: [401, 429, 503])
     func nsErrorBridgeCarriesTheStatusCode(statusCode: Int) throws {
         let error = HTTPStatusError(statusCode: statusCode, retryAfter: .seconds(60))

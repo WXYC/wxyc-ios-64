@@ -167,7 +167,7 @@ struct MP3StreamDecoderBufferCapTests {
         // 1024 callbacks of 64 KB — 64 MB, about an hour of the 128 kbps stream. A stuck
         // decoder re-trips the cap once per 4 MB, so this is roughly what a listener who
         // leaves a broken stream running in the background produces. Unthrottled, every one
-        // of those is an identical event to Sentry and to PostHog.
+        // of those is an identical event to PostHog.
         guard await feedOrFail(
             decoder,
             callbacks: 1024,

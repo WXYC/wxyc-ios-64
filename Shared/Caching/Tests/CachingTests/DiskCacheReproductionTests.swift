@@ -25,7 +25,7 @@ struct DiskCacheReproductionTests {
     // MARK: - Test that value(for:) evicts entries on decode failure
     //
     // Corrupt cache entries are evicted on first read failure to prevent repeated
-    // Sentry events from the same stale data. This is especially important after
+    // error reports from the same stale data. This is especially important after
     // schema changes (e.g., adding a required field to a Codable type) where old
     // cached data would fail on every access until TTL expiry.
 

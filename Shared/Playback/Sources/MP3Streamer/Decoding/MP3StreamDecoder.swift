@@ -86,8 +86,8 @@ extension MP3DecoderError: LocalizedError {
     /// the case *ordinal* — a number that silently changes meaning the next time anyone
     /// reorders the enum — and drops the status entirely.
     ///
-    /// Every value interpolated here must be LOW CARDINALITY. This string reaches Sentry
-    /// as part of the grouping key and PostHog as a property value, so an unbounded number
+    /// Every value interpolated here must be LOW CARDINALITY. This string reaches PostHog
+    /// as part of the issue grouping key and as a property value, so an unbounded number
     /// in it fragments one issue into one issue per value. `OSStatus` is a small closed set
     /// of AudioToolbox codes and is fine; `backlogOverflow`'s byte and packet counts are
     /// not, and deliberately stay out of the description — they already ride in
@@ -201,7 +201,7 @@ final class MP3StreamDecoder: @unchecked Sendable {
     ///
     /// True for the 1st, 2nd, 4th, 8th, 16th ... drop. A decoder that cannot drain re-trips
     /// the cap once per ``maxBufferedByteCount`` of stream — roughly every four minutes of
-    /// the 128 kbps feed — so reporting every one sends an identical event to Sentry and to
+    /// the 128 kbps feed — so reporting every one sends an identical event to
     /// PostHog for as long as the session lasts. The 448 MB session in #1025 works out to
     /// about 112 of them.
     ///
@@ -564,7 +564,7 @@ final class MP3StreamDecoder: @unchecked Sendable {
         //
         // The `errorStream` yield above is NOT a reporting surface. `errorStream` now has a
         // consumer, and `MP3Streamer.handleDecoderError` discards this case unconditionally
-        // — overflow reaches Sentry and PostHog through the `ErrorReporting.shared` call
+        // — overflow reaches PostHog through the `ErrorReporting.shared` call
         // below and nowhere else, so one occurrence is counted once (#1036). The yield is
         // kept purely as an in-process signal for tests and for anything that wants to
         // observe drops without going through analytics.
@@ -864,7 +864,7 @@ final class MP3StreamDecoder: @unchecked Sendable {
     ///
     /// A test seam, and the highest-risk one here. `bufferState` and
     /// `deliverSyntheticPackets` only read state or feed the decoder; this fabricates an
-    /// error into the real Sentry and PostHog path, so a caller would poison the very
+    /// error into the real PostHog path, so a caller would poison the very
     /// telemetry the rest of this work exists to make trustworthy.
     ///
     /// It ships in Release. `MP3StreamerModule` is part of the app, so `internal` — plus

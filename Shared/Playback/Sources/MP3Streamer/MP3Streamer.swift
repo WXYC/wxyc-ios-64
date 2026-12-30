@@ -778,7 +778,7 @@ public final class MP3Streamer {
 
     /// Fired when playback failed to begin within `startupTimeout`. Escalates only
     /// from a pre-playing state; emits a `startup_timeout` stream error (so the
-    /// failure is visible in analytics/Sentry, where it was previously silent) and
+    /// failure is visible in analytics, where it was previously silent) and
     /// attempts a fresh reconnect.
     ///
     /// Gated on `isWaitingForConnectivity` (#697): a task the OS has told us is
