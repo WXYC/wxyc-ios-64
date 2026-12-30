@@ -34,11 +34,16 @@ struct StreamOutageControllerIntegrationTests {
         let mockHTTP = MockHTTPStreamClient()
         let analytics = MockStructuredAnalytics()
         let gate = StartupWatchdogGate()
+        let mockPlayer = MockAudioEnginePlayer()
         let streamer: MP3Streamer
         let controller: AudioPlayerController
 
-        init(streamerBackoffWait: TimeInterval) throws {
-            let mockPlayer = MockAudioEnginePlayer()
+        init(
+            streamerBackoffWait: TimeInterval,
+            streamerMaximumAttempts: UInt = 3,
+            controllerBackoff: ExponentialBackoff = ExponentialBackoff(initialWaitTime: 0.05, maximumWaitTime: 0.05, maximumAttempts: 2),
+            reachability: MockNetworkReachability? = nil
+        ) throws {
             mockPlayer.immediatelyRequestMoreBuffers = false
             streamer = MP3Streamer(
                 configuration: MP3StreamerConfiguration(
@@ -50,7 +55,7 @@ struct StreamOutageControllerIntegrationTests {
                 backoffTimer: ExponentialBackoff(
                     initialWaitTime: streamerBackoffWait,
                     maximumWaitTime: streamerBackoffWait,
-                    maximumAttempts: 3
+                    maximumAttempts: streamerMaximumAttempts
                 ),
                 startupWatchdogSleep: gate.sleep
             )
@@ -60,7 +65,8 @@ struct StreamOutageControllerIntegrationTests {
                 remoteCommandCenter: MockRemoteCommandCenter(),
                 notificationCenter: NotificationCenter(),
                 analytics: analytics,
-                backoffTimer: ExponentialBackoff(initialWaitTime: 0.05, maximumWaitTime: 0.05, maximumAttempts: 2),
+                backoffTimer: controllerBackoff,
+                reachability: reachability,
                 startupWatchdogSleep: gate.sleep
             )
             mockHTTP.testData = try TestAudioBufferFactory.loadMP3TestData()
@@ -105,6 +111,80 @@ struct StreamOutageControllerIntegrationTests {
         let exhaustions = fixture.analytics.typedEvents(ofType: StreamErrorEvent.self)
             .filter { $0.errorType == .backoffExhausted }
         #expect(exhaustions.count == 1)
+    }
+
+    /// Where the controller is sleeping when the connection comes back.
+    enum ControllerWait: CaseIterable {
+        case boundedRamp, holdingAfterFallback, holdingAfterReachabilityEdge
+
+        var expectedMethod: RecoveryMethod {
+            switch self {
+            case .boundedRamp: .retryWithBackoff
+            case .holdingAfterFallback: .holdingFallback
+            case .holdingAfterReachabilityEdge: .reachabilityResume
+            }
+        }
+    }
+
+    /// The controller watches each attempt for three seconds, then sleeps, while the
+    /// streamer ramp that attempt started keeps going. The controller's waits are long
+    /// enough here that only the streamer can restore the audio.
+    @Test("Audio the streamer restores between two controller attempts closes the stall", arguments: ControllerWait.allCases)
+    func recoveryDuringControllerWaitClosesTheStall(wait: ControllerWait) async throws {
+        let reachability = MockNetworkReachability(initialSatisfied: wait != .holdingAfterReachabilityEdge)
+        let fixture = try Fixture(
+            streamerBackoffWait: 0.02,
+            streamerMaximumAttempts: 100_000,
+            controllerBackoff: ExponentialBackoff(
+                initialWaitTime: 600,
+                maximumWaitTime: 600,
+                maximumAttempts: wait == .boundedRamp ? 2 : 1
+            ),
+            reachability: reachability
+        )
+        let controller = fixture.controller
+        defer { fixture.tearDown() }
+        try await fixture.playUntilPlaying()
+
+        // An underrun reaches the controller at once; a streamer ramp this long would
+        // take far too long to exhaust and hand over. Audio still being decoded would
+        // refill the buffer and end the underrun, so let it drain first.
+        await pollUntilStable { fixture.mockPlayer.scheduledBuffers.count }
+        fixture.mockHTTP.asyncError = HTTPStreamError.timeout
+        fixture.mockPlayer.simulateStall()
+        switch wait {
+        case .boundedRamp:
+            await pollUntil { controller.backoffTimer.numberOfAttempts == 2 }
+            try #require(controller.backoffTimer.numberOfAttempts == 2)
+        case .holdingAfterFallback, .holdingAfterReachabilityEdge:
+            if wait == .holdingAfterReachabilityEdge {
+                await pollUntil { controller.debugState.reachabilitySatisfied == false }
+                reachability.send(satisfied: true)
+            }
+            await pollUntil { controller.debugState.holdingReconnectInFlight }
+            try #require(controller.debugState.holdingReconnectInFlight, "\(controller.debugStateSnapshot)")
+            await pollUntil { !controller.debugState.holdingReconnectInFlight }
+            try #require(controller.debugState.holdingPatternEngaged, "\(controller.debugStateSnapshot)")
+        }
+        try #require(controller.state == .stalled)
+
+        fixture.mockHTTP.asyncError = nil
+        await pollUntil { controller.isPlaying }
+        try #require(controller.isPlaying, "The stream came back but playback did not")
+        await pollUntil({ controller.state == .playing }, timeout: .seconds(2))
+        #expect(controller.state == .playing, "Audio is playing but the stall is still open")
+        let recoveries = fixture.analytics.typedEvents(ofType: StallRecoveryEvent.self)
+        try #require(recoveries.count == 1)
+        #expect(recoveries[0].recoveryMethod == wait.expectedMethod)
+
+        // The next stall is its own episode: a fresh ramp, and its own duration.
+        let secondStall = Date()
+        fixture.mockPlayer.simulateStall()
+        await pollUntil { fixture.analytics.typedEvents(ofType: StallRecoveryEvent.self).count == 2 }
+        let allRecoveries = fixture.analytics.typedEvents(ofType: StallRecoveryEvent.self)
+        try #require(allRecoveries.count == 2)
+        #expect(allRecoveries[1].recoveryMethod == .retryWithBackoff)
+        #expect(allRecoveries[1].stallDuration <= Date().timeIntervalSince(secondStall))
     }
 
     /// Parks the streamer in a long backoff wait, which is most of a real outage.
