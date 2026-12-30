@@ -18,9 +18,10 @@ name: Shell Script Tests
 # live in, so an unrelated PR (docs, Swift-only) doesn't spend a macOS
 # runner-minute on a check that could not have caught anything. The triggers are
 # .github/scripts/**, scripts/**, ci_scripts/**, Shared/Analytics/Package.swift,
-# this file, and WXYC.xcodeproj/project.pbxproj. A macOS job is billed at a 10x
-# multiplier and rounded up to a whole minute, so "runs in two seconds" still
-# costs ~10 billable minutes per run on this private repo.
+# the three radio apps' Info.plists, this file, and
+# WXYC.xcodeproj/project.pbxproj. A macOS job is billed at a 10x multiplier and
+# rounded up to a whole minute, so "runs in two seconds" still costs ~10
+# billable minutes per run on this private repo.
 #
 # project.pbxproj is in the filter only so a change to its posthog-ios
 # requirement is seen (#1248), and it is edited by ~12% of master commits. A path
@@ -44,6 +45,9 @@ on:
       - "scripts/**"
       - "ci_scripts/**"
       - "Shared/Analytics/Package.swift"
+      - "WXYC/iOS/Assets/Info.plist"
+      - "WXYC/WatchXYC/WatchXYC-Info.plist"
+      - "WXYC/WXYC TV/WXYC-TV-Info.plist"
       - "WXYC.xcodeproj/project.pbxproj"
       - ".github/workflows/shell-script-tests.yml"
   push:
@@ -54,6 +58,9 @@ on:
       - "scripts/**"
       - "ci_scripts/**"
       - "Shared/Analytics/Package.swift"
+      - "WXYC/iOS/Assets/Info.plist"
+      - "WXYC/WatchXYC/WatchXYC-Info.plist"
+      - "WXYC/WXYC TV/WXYC-TV-Info.plist"
       - "WXYC.xcodeproj/project.pbxproj"
       - ".github/workflows/shell-script-tests.yml"
   workflow_dispatch:
@@ -138,6 +145,11 @@ jobs:
 
       - name: macOS-job gate regression suite
         run: zsh scripts/tests/test-shell-script-tests-gate.sh
+
+      # Without the audio background mode the watch and TV apps stop playing as
+      # soon as they leave the foreground (#1263).
+      - name: radio apps declare the audio background mode
+        run: zsh scripts/tests/test-background-audio-modes.sh
 
       # posthog-ios is required in Package.swift and in the Xcode project
       # (#1248); the second step fails when the two floors differ.
