@@ -1810,11 +1810,13 @@ public final class AudioPlayerController {
 
     /// Switches the reported context, splitting a running CPU session at the
     /// boundary so each side is attributed to its own context.
+    ///
+    /// Not gated on `isPlaying`: the CPU session runs from `play()` to `stop()`,
+    /// so it is also open while the stream loads, stalls or reconnects. The
+    /// aggregator ignores the call when no session is open.
     private func updatePlaybackContext(to context: PlaybackContext) {
         playbackContext = context
-        if isPlaying {
-            cpuAggregator?.transitionContext(to: context)
-        }
+        cpuAggregator?.transitionContext(to: context)
     }
 
     // MARK: - App Lifecycle (iOS only)
