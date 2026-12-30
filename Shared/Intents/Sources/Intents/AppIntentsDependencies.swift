@@ -5,10 +5,11 @@
 //  Single registration bootstrap for every `@Dependency`-backed type this
 //  package's AppIntents surface declares (#751). `@Dependency`'s wrappedValue
 //  traps if its type was never registered with `AppDependencyManager`, and
-//  WXYCIntents links into two processes -- the app and the NowPlayingWidget
-//  extension -- each of which must register every type before the AppIntents
-//  runtime can construct a `PlaycutEntityQuery`/`ConcertEntityQuery` in that
-//  process. `Singletonia` never runs in the widget's `.appex` process, so
+//  WXYCIntents links into three processes. The app and the NowPlayingWidget
+//  extension each register every type before the AppIntents runtime can
+//  construct a `PlaycutEntityQuery`/`ConcertEntityQuery` in that process. The
+//  Request Share Extension, which links it through AppServices, registers only
+//  the concerts fetcher so far; the rest is #1283. `Singletonia` never runs in the widget's `.appex` process, so
 //  without this the widget process would hit an unregistered dependency the
 //  first time it resolved one of those queries.
 //
@@ -130,6 +131,14 @@ public enum AppIntentsDependencies {
                 AppDependencyManager.shared.add(dependency: WidgetSafeConcertsFetching() as any ConcertsFetching)
             }
         }
+    }
+
+    /// Registers the concerts fetcher alone, for the Request Share Extension:
+    /// it throws, so `ConcertEntityQuery` reports a failure there instead of
+    /// trapping. Not `registerForWidget()`, whose empty playcut store would
+    /// let a reindex of `wxyc.playcuts` succeed with nothing in it (#1283).
+    public static func registerConcertsFetchingForShareExtension() {
+        AppDependencyManager.shared.add(dependency: WidgetSafeConcertsFetching() as any ConcertsFetching)
     }
 
     /// Every `AppDependency<Value>` property-wrapper backing-storage metatype

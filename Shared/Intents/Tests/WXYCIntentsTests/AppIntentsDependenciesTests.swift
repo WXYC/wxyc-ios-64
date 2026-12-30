@@ -185,6 +185,22 @@ struct WidgetSafeConcertsFetchingTests {
     }
 }
 
+@Suite("Request Share Extension bootstrap")
+struct ShareExtensionBootstrapTests {
+    /// A source scan because no test bundle hosts the extension, and reading a
+    /// registered dependency back traps outside the AppIntents runtime.
+    @Test("the share extension registers the concerts fetcher ConcertEntityQuery reads")
+    func registersConcertsFetching() throws {
+        let repoRoot = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        let source = repoRoot.appendingPathComponent("WXYC/iOS/Request Share Extension/ShareViewController.swift")
+        let lines = try String(contentsOf: source, encoding: .utf8)
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+
+        #expect(lines.contains("AppIntentsDependencies.registerConcertsFetchingForShareExtension()"))
+    }
+}
+
 @Suite("Widget-safe no-op conformers")
 struct WidgetSafeNoOpConformerTests {
     @Test("WidgetSafeSpotlightReindexer discards a playcut donation without throwing")
