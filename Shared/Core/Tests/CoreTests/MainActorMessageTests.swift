@@ -70,6 +70,77 @@ struct MainActorMessageTests {
         center.removeObserver(token)
     }
 
+    // The tests below post from the main actor, where a `queue: .main` observer
+    // may still be enqueued rather than run inline, so each drains the main
+    // queue before reading what was delivered.
+
+    @Test("Releasing the token removes the observer and frees what it captured")
+    @MainActor
+    func releasingTokenRemovesObserver() async {
+        let center = NotificationCenter()
+        let recorder = MessageRecorder()
+        weak var weakCapture: TestController?
+        var token: (any NSObjectProtocol)?
+
+        do {
+            let capture = TestController()
+            weakCapture = capture
+            token = center.addMainActorObserver(for: UIUpdateMessage.self) { [capture] message in
+                withExtendedLifetime(capture) { recorder.titles.append(message.title) }
+            }
+        }
+
+        center.post(UIUpdateMessage(title: "before"), subject: nil as TestController?)
+        await drainMainQueue()
+        #expect(recorder.titles == ["before"])
+        #expect(weakCapture != nil)
+        #expect(token != nil)
+
+        token = nil
+        center.post(UIUpdateMessage(title: "after"), subject: nil as TestController?)
+        await drainMainQueue()
+
+        #expect(recorder.titles == ["before"])
+        #expect(weakCapture == nil)
+    }
+
+    @Test("Removing the token stops delivery while the token is still alive")
+    @MainActor
+    func removingTokenStopsDelivery() async {
+        let center = NotificationCenter()
+        let recorder = MessageRecorder()
+        let token = center.addMainActorObserver(for: UIUpdateMessage.self) { message in
+            recorder.titles.append(message.title)
+        }
+
+        center.post(UIUpdateMessage(title: "before"), subject: nil as TestController?)
+        await drainMainQueue()
+        #expect(recorder.titles == ["before"])
+
+        center.removeObserver(token)
+        center.post(UIUpdateMessage(title: "after"), subject: nil as TestController?)
+        await drainMainQueue()
+
+        #expect(recorder.titles == ["before"])
+        withExtendedLifetime(token) {}
+    }
+
+    @Test("removeObserver still removes an observer that did not come from addMainActorObserver")
+    @MainActor
+    func removingFoundationObserver() async {
+        let center = NotificationCenter()
+        let recorder = MessageRecorder()
+        let observer = center.addObserver(forName: UIUpdateMessage.name, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { recorder.titles.append("delivered") }
+        }
+
+        center.removeObserver(observer)
+        center.post(UIUpdateMessage(title: "after"), subject: nil as TestController?)
+        await drainMainQueue()
+
+        #expect(recorder.titles.isEmpty)
+    }
+
     @Test("Subject filtering works correctly")
     @MainActor
     func subjectFiltering() async {
@@ -159,6 +230,20 @@ struct MainActorMessageTests {
 // MARK: - Test Fixtures
 
 final class TestController: Sendable {}
+
+@MainActor
+private final class MessageRecorder {
+    var titles: [String] = []
+}
+
+/// Waits for work already enqueued on `OperationQueue.main` to finish.
+private func drainMainQueue() async {
+    await withCheckedContinuation { continuation in
+        OperationQueue.main.addOperation {
+            continuation.resume()
+        }
+    }
+}
 
 struct UIUpdateMessage: MainActorNotificationMessage, Sendable {
     typealias Subject = TestController
