@@ -55,6 +55,7 @@ public struct Deque<Element>: Sendable where Element: Sendable {
             _storage[position]
         }
         set {
+            _ensureUnique()
             _storage[position] = newValue
         }
     }

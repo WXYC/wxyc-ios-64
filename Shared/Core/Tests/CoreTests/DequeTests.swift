@@ -335,4 +335,44 @@ struct DequeTests {
         #expect(deque.index(0, offsetBy: 5) == 5)
         #expect(deque.index(5, offsetBy: -3) == 2)
     }
+
+    // MARK: - Copy-on-write
+
+    /// Every way to mutate a deque in place, each of which must leave earlier copies alone.
+    enum Mutation: CaseIterable {
+        case subscriptSet, swapAt, reverse, sort
+        case append, prepend, removeFirst, removeFirstMultiple, removeLast, removeAll
+
+        func apply(to deque: inout Deque<Int>) {
+            switch self {
+            case .subscriptSet: deque[0] = 99
+            case .swapAt: deque.swapAt(0, deque.count - 1)
+            case .reverse: deque.reverse()
+            case .sort: deque.sort(by: >)
+            case .append: deque.append(99)
+            case .prepend: deque.prepend(99)
+            case .removeFirst: deque.removeFirst()
+            case .removeFirstMultiple: deque.removeFirst(2)
+            case .removeLast: deque.removeLast()
+            case .removeAll: deque.removeAll()
+            }
+        }
+    }
+
+    @Test(arguments: Mutation.allCases, [false, true])
+    func mutatingACopyLeavesTheOriginalUnchanged(mutation: Mutation, wrapsAroundBuffer: Bool) {
+        var original: Deque<Int> = [3, 4, 5]
+        if wrapsAroundBuffer {
+            // Prepending at index 0 moves the start to the end of the ring buffer.
+            original.prepend(2)
+            original.prepend(1)
+        }
+        let expected = wrapsAroundBuffer ? [1, 2, 3, 4, 5] : [3, 4, 5]
+
+        var copy = original
+        mutation.apply(to: &copy)
+
+        #expect(Array(original) == expected)
+        #expect(Array(copy) != expected, "The mutation should have changed the copy")
+    }
 }
