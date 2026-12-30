@@ -146,6 +146,12 @@ public final class MP3Streamer {
     /// `stop()`. See issue #513.
     @ObservationIgnored
     private var hasEmittedFirstAudio = false
+    /// Whether the engine is still playing audio from a connection that was lost during
+    /// `.playing`, so chunks of it that are still being decoded can join on without a gap.
+    /// Read only while `.reconnecting`. Ends when the engine runs dry, when stream I/O is
+    /// reset, or when the next connection opens.
+    @ObservationIgnored
+    private var isPlayingOutLostConnection = false
     /// Whether the HTTP layer's outstanding task is currently parked waiting for
     /// network connectivity (`URLSession`'s `taskIsWaitingForConnectivity`
     /// delegate callback, surfaced as `HTTPStreamEvent.waitingForConnectivity`).
@@ -486,7 +492,12 @@ public final class MP3Streamer {
         httpClient.disconnect()
         audioPlayer.stop()
         bufferQueue.clear()
+        replaceDecoder()
+    }
 
+    /// Discards the decoder, with everything it has not delivered yet, for a fresh one.
+    private func replaceDecoder() {
+        isPlayingOutLostConnection = false
         // Cancel the old decoder consumer and replace the decoder with a fresh instance.
         // This eliminates stale decoded buffers that may remain in the old decoder's
         // AsyncStream buffer (up to 32 frames with .bufferingOldest policy).
@@ -540,6 +551,11 @@ public final class MP3Streamer {
             // would restart the ramp on every attempt. Whether the reset should wait
             // longer still, for audio to play, is open in #1134.
             backoffTimer.reset()
+            // Whatever the old connection's decoder still holds must not count toward
+            // the new connection's threshold, or be parsed together with its data.
+            if streamingState == .reconnecting {
+                replaceDecoder()
+            }
             streamingState = .buffering(bufferedCount: 0, requiredCount: configuration.minimumBuffersBeforePlayback)
 
         case .data(let data):
@@ -626,6 +642,7 @@ public final class MP3Streamer {
             scheduleBuffers()
 
         case .stalled:
+            isPlayingOutLostConnection = false
             if case .playing = streamingState {
                 Log(.warning, category: .playback, "Buffer underrun detected (stalled)")
                 streamingState = .stalled
@@ -642,6 +659,10 @@ public final class MP3Streamer {
     }
 
     private func handleDecodedBuffer(_ buffer: AVAudioPCMBuffer) async {
+        // Runs in the consumer task. If that was cancelled while this call waited for the
+        // main actor, the buffer comes from a decoder that has been replaced.
+        guard !Task.isCancelled else { return }
+
         switch streamingState {
         case .playing:
             // Fast path: bypass queue entirely, schedule directly to audio player
@@ -699,6 +720,14 @@ public final class MP3Streamer {
                 scheduleBuffers()
                 streamingState = .playing
             }
+
+        case .reconnecting where isPlayingOutLostConnection:
+            // Received before the connection was lost, and decoded after. It only
+            // extends what the engine is playing; it says nothing about the reconnect,
+            // so no state changes. Once the engine has run dry these are dropped
+            // instead: the listener has already heard the gap, and a fraction of a
+            // second of old audio inside it would be a blip, not continuity.
+            audioPlayer.scheduleBuffer(buffer)
 
         default:
             // idle, paused, connecting, reconnecting, error - ignore buffers
@@ -828,6 +857,11 @@ public final class MP3Streamer {
         // attempt that just failed would otherwise expire during the backoff wait and be
         // charged to an attempt that has not begun.
         cancelStartupWatchdog()
+        // Only from `.playing`: in the other states the engine has run dry or the queue
+        // holds earlier audio that these buffers would overtake.
+        if streamingState == .playing {
+            isPlayingOutLostConnection = true
+        }
 
         guard let waitTime = backoffTimer.nextWaitTime() else {
             Log(.error, category: .playback, "Reconnect backoff exhausted after \(backoffTimer.numberOfAttempts) attempts")

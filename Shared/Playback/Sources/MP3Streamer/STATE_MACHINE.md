@@ -91,7 +91,7 @@ stateDiagram-v2
 
 On `stop()`, the decoder is replaced with a fresh instance. The old decoder's `deinit` calls `bufferContinuation.finish()`, terminating its `AsyncStream` and discarding up to 32 stale PCM buffers.
 
-The same replacement happens in two other places, both through `resetStreamIO()`: when `play()` is called from a stuck state, and when the startup watchdog escalates. The watchdog case exists because a decoder that connected and still produced no audio may itself be what is broken, and a reconnect that reused it would time out again (#1130). A reconnect after a mid-playback HTTP drop keeps its decoder.
+The same replacement happens in three other places. Two go through `resetStreamIO()`: when `play()` is called from a stuck state, and when the startup watchdog escalates. The watchdog case exists because a decoder that connected and still produced no audio may itself be what is broken, and a reconnect that reused it would time out again (#1130). The third is when a reconnect opens (`.connected`): only the decoder is replaced, and the engine keeps running, so what the old decoder has not delivered yet cannot count toward the new connection's threshold. Until then, a reconnect after a mid-playback HTTP drop keeps its decoder (see [Audio Received Before the Drop](#audio-received-before-the-drop)).
 
 ## Data Flow
 
@@ -159,6 +159,16 @@ How an exhausted ramp ends depends on whether this session has played audio:
 The two ramps run one after the other. The controller's `play()` starts a fresh session, so the same outage is not handed over twice.
 
 The ramp resets when the server responds (`.connected`), on `stop()`, on a `play()` that replaces a stuck session, and after exhaustion.
+
+## Audio Received Before the Drop
+
+Decoding is asynchronous, so the last chunks received before a disconnect arrive as buffers when the state is already `.reconnecting`. If the connection was lost during `.playing`, the streamer schedules them directly, which plays out everything that was received. They change no state, disarm nothing, and do not count as recovery.
+
+This ends at the first of:
+
+- **The engine runs dry** (`.stalled`). Later buffers are dropped: the listener has already heard the gap, and a fraction of a second of old audio inside it would be a blip.
+- **The next connection opens** (`.connected`), which replaces the decoder.
+- **Stream I/O is reset**, by `stop()`, a new `play()`, or the startup watchdog.
 
 ## Events Queued Across stop()
 
