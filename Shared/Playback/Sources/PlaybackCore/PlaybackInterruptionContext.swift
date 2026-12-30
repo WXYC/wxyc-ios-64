@@ -25,8 +25,17 @@ import Foundation
 /// each existing call site threads through.
 @MainActor
 package protocol PlaybackInterruptionContext: AnyObject {
-    /// Whether the controller is currently playing.
-    var isPlaying: Bool { get }
+    /// Whether a play request stands: from `play(reason:)` until a teardown, through
+    /// connecting, stalls, reconnects and errors.
+    ///
+    /// Not `isPlaying`, which is false while a reconnect is under way, and not
+    /// `isPlaybackRequested`, which is false for an errored player. Audio can come back
+    /// by itself in both, so an interruption or unplug has to stop both.
+    var playbackIntended: Bool { get }
+
+    /// Whether a requested start is still waiting for the audio session, so the player
+    /// has not been started. The end of an interruption is what starts it.
+    var isStartAwaitingSessionActivation: Bool { get }
 
     /// The controller's current per-listen session id (#665), for the shared `PlaybackStoppedEvent`.
     var sessionID: String? { get }

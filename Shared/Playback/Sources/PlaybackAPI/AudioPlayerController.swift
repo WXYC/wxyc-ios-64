@@ -325,7 +325,10 @@ public final class AudioPlayerController {
     /// than exposed as an anonymous closure pair.
     package var wasPlayingBeforeRouteDisconnect = false
     /// Tracks if we intend to be playing (survives transient state changes)
-    private var playbackIntended = false
+    ///
+    /// The getter is `package` so `PlaybackInterruptionRouteHandler` can read it
+    /// through `PlaybackInterruptionContext`.
+    package private(set) var playbackIntended = false
     /// Whether a deferred deactivation is currently in flight. `audioSessionActivated`
     /// can't serve this role: it stays set until the handback is confirmed, so a
     /// second `stop()` (or a background transition) would otherwise stack a
@@ -2704,13 +2707,18 @@ extension AudioPlayerController {
 // MARK: - PlaybackInterruptionContext Conformance (#804)
 
 #if os(iOS) || os(tvOS)
-/// `isPlaying`, `tearDown(reason:)`, and `play(reason:)` already satisfy this
-/// protocol via the members declared above — only `sessionID`,
-/// `playbackDuration`, and `wasPlayingBeforeRouteDisconnect` needed their
-/// access level widened from `private` to `package` to be readable through
-/// it. No members are added here; this extension exists purely to state the
-/// conformance next to its rationale.
-extension AudioPlayerController: PlaybackInterruptionContext {}
+/// `tearDown(reason:)` and `play(reason:)` already satisfy this protocol via the
+/// members declared above — `playbackIntended`, `sessionID`, `playbackDuration`, and
+/// `wasPlayingBeforeRouteDisconnect` needed their access level widened from
+/// `private` to `package` to be readable through it.
+extension AudioPlayerController: PlaybackInterruptionContext {
+    /// True only while the deferral holds a play to start. A reconnect whose
+    /// activation was deferred leaves `pendingPlaybackReason` nil, and is torn down
+    /// by an interruption like any other reconnect.
+    package var isStartAwaitingSessionActivation: Bool {
+        sessionActivationPending && pendingPlaybackReason != nil
+    }
+}
 #endif
 
 // MARK: - PlaybackController Conformance
