@@ -63,18 +63,18 @@ nonisolated struct PostHogBugReportSubmitter: BugReportSubmitter {
             if emitted >= Self.maxRecords {
                 break
             }
-            guard let (timestamp, category, level, body) = Self.parse(line) else { continue }
+            guard let parsed = LogLine(line) else { continue }
             let attributes: [String: Any] = [
-                "category": category,
+                "category": parsed.category.rawValue,
                 "report_id": reportID,
-                "logged_at": Self.isoTimestamp(timestamp, from: loggerFormat, to: isoFormat)
+                "logged_at": Self.isoTimestamp(parsed.timestamp, from: loggerFormat, to: isoFormat)
             ]
-            switch level {
+            switch parsed.level {
             case LogLevel.info.description:
-                emitter.info(body, attributes: attributes)
+                emitter.info(parsed.body, attributes: attributes)
                 emitted += 1
             case LogLevel.debug.description:
-                emitter.debug(body, attributes: attributes)
+                emitter.debug(parsed.body, attributes: attributes)
                 emitted += 1
             default:
                 break // warning and error already streamed live
@@ -93,18 +93,6 @@ nonisolated struct PostHogBugReportSubmitter: BugReportSubmitter {
             return timestamp
         }
         return isoFormat.string(from: date)
-    }
-
-    /// Splits `"<date> <time> <location> [<category>/<level>] <body>"`; nil for untagged lines.
-    private static func parse(
-        _ line: String
-    ) -> (timestamp: String, category: String, level: String, body: String)? {
-        guard let close = line.range(of: "] "),
-              let open = line[..<close.lowerBound].lastIndex(of: "[") else { return nil }
-        let tag = line[line.index(after: open)..<close.lowerBound].split(separator: "/")
-        guard tag.count == 2 else { return nil }
-        let timestamp = line[..<open].split(separator: " ", maxSplits: 2).prefix(2).joined(separator: " ")
-        return (timestamp, String(tag[0]), String(tag[1]), String(line[close.upperBound...]))
     }
 }
 

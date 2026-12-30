@@ -82,6 +82,17 @@ struct PostHogLogsDestinationTests {
         #expect(emitter.calls.first?.message == body)
     }
 
+    @Test("messages without the bracketed marker are forwarded unmodified")
+    func bareMessagePassesThrough() {
+        let emitter = RecordingPostHogEmitter()
+        let destination = PostHogLogsDestination(emitter: emitter)
+        let bare = "no prefix here"
+
+        destination.receive(level: .warning, category: .general, message: bare)
+
+        #expect(emitter.calls.first?.message == bare)
+    }
+
     // MARK: - Helpers
 
     /// Mirrors the shape produced by `Logger.log(...)`.
