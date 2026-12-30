@@ -185,6 +185,25 @@ struct StallRecoverySabotageTests {
                 "User-initiated play() must not be credited as automatic recovery; got \(recoveryEvents.count) StallRecoveryEvent(s)")
     }
 
+    // MARK: - #1254: only audio that is playing now closes a stall
+
+    @Test("A .playing from before the stall, delivered after it, does not close the stall")
+    func latePlayingDoesNotCloseTheStall() async {
+        let fixture = Self.makeFixture()
+        await Self.startPlaying(fixture)
+        await Self.triggerStall(fixture)
+        #expect(fixture.controller.state == .stalled)
+
+        fixture.mockPlayer.simulateLateStateDelivery(.playing)
+        await Self.waitForAsync()
+
+        #expect(fixture.controller.isPlaying, "Precondition: the late value must have been delivered")
+        #expect(fixture.controller.state == .stalled)
+        #expect(fixture.mockAnalytics.typedEvents(ofType: StallRecoveryEvent.self).isEmpty)
+
+        fixture.controller.tearDown(reason: .test)
+    }
+
     // MARK: - #512: ramp exhaustion enters a holding pattern, not silence
 
     /// After the bounded exponential ramp is spent, the controller must NOT be

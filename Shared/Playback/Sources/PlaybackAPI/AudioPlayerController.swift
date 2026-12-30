@@ -438,12 +438,12 @@ public final class AudioPlayerController {
     /// Whether a holding-pattern connect attempt is currently in flight, so a
     /// flapping → satisfied edge cannot launch an overlapping connect.
     private var holdingReconnectInFlight = false
-    /// What triggered the *pending* holding-pattern attempt, so a successful
-    /// recovery is attributed to the right path in telemetry (#517 nice-to-have):
-    /// `.reachabilityResume` when a `→ satisfied` edge accelerated it,
-    /// `.holdingFallback` when the flat timed cadence fired it. Snapshotted at the
-    /// start of each attempt (before the `.playing` state observer can clear it
-    /// via `leaveHoldingPattern()`) and passed to `captureRecoveryIfNeeded`.
+    /// What triggered the holding-pattern attempt that *last started*, so a
+    /// successful recovery is attributed to the right path in telemetry (#517
+    /// nice-to-have): `.reachabilityResume` when a `→ satisfied` edge accelerated
+    /// it, `.holdingFallback` when the flat timed cadence fired it. It outlives the
+    /// attempt's own wait, because the connect that attempt started can restore
+    /// audio later, while the next fallback timer is already sleeping (#1254).
     private var holdingReconnectTrigger: RecoveryMethod = .holdingFallback
 
     // Play-intent → first-audio watchdog (#518). Guards the whole intent→audio
@@ -1911,6 +1911,8 @@ extension AudioPlayerController {
                 // succeeds, and the monitor is stranded across healthy playback.
                 if newState == .playing {
                     self.disarmStartupWatchdog()
+                    // Before leaving the pattern, which forgets the attribution.
+                    self.closeStallOnPlaying()
                     self.leaveHoldingPattern()
                     self.startHeartbeat()
                 } else {
@@ -2272,20 +2274,12 @@ extension AudioPlayerController {
 
                 if !reachedPlaying {
                     self.attemptReconnectWithExponentialBackoff()
-                } else if let stallStart = self.stallStartTime {
-                    // Only credit auto-recovery when `stallStartTime` is still
-                    // set at the moment of the check. If something else (a
-                    // user `play()`, an external play command) cleared it,
-                    // we didn't actually recover anything — the audio is
-                    // playing for some other reason. See Bug C in
-                    // `StallRecoverySabotageTests`.
-                    let totalStallTime = Date().timeIntervalSince(stallStart)
-                    Log(.info, category: .playback, "Recovery successful after \(String(format: "%.1f", totalStallTime))s")
-                    captureRecoveryIfNeeded()
-                    self.backoffTimer.reset()
                 } else {
-                    // Player is playing but the stall was already resolved by
-                    // someone else; just clear backoff state quietly.
+                    // Credits nothing unless the stall is still open. If
+                    // something else (the `.playing` observer, a user `play()`)
+                    // closed it, only the backoff is left to clear. See Bug C in
+                    // `StallRecoverySabotageTests`.
+                    self.captureRecoveryIfNeeded()
                     self.backoffTimer.reset()
                 }
             } catch {
@@ -2339,7 +2333,7 @@ extension AudioPlayerController {
     }
 
     /// Schedules the holding pattern's timed *fallback* attempt after
-    /// `holdInterval`. On wake it defers to `performHoldingReconnectAttempt()` —
+    /// `holdInterval`. On wake it defers to `performHoldingReconnectAttempt(trigger:)` —
     /// the single funnel every holding attempt (timed or reachability-triggered)
     /// passes through — so the in-flight guard coalesces them. Never exhausts.
     ///
@@ -2347,7 +2341,6 @@ extension AudioPlayerController {
     /// recovery is attributed correctly (`.holdingFallback` for the timed
     /// cadence, `.reachabilityResume` for a `→ satisfied` edge). See #517.
     private func scheduleHoldingReconnect(after holdInterval: TimeInterval, trigger: RecoveryMethod) {
-        holdingReconnectTrigger = trigger
         reconnectTask = Task { [weak self] in
             guard let self else { return }
 
@@ -2377,7 +2370,7 @@ extension AudioPlayerController {
                     self.leaveHoldingPattern()
                     return
                 }
-                await self.performHoldingReconnectAttempt()
+                await self.performHoldingReconnectAttempt(trigger: trigger)
             } catch {
                 // Sleep interrupted (cancellation); intent-driven teardown owns
                 // ending the session, so just clear backoff state.
@@ -2391,7 +2384,7 @@ extension AudioPlayerController {
     /// under concurrency: the `holdingReconnectInFlight` guard coalesces a
     /// flapping edge (or an edge racing the timer) into the one attempt already
     /// running, so a burst of transitions can never launch overlapping connects.
-    private func performHoldingReconnectAttempt() async {
+    private func performHoldingReconnectAttempt(trigger: RecoveryMethod) async {
         // The holding pattern may have been left out from under a still-sleeping
         // fallback timer: `leaveHoldingPattern()` (fired by the universal
         // `.playing` recovery signal / stop / manual play) disengages the pattern
@@ -2418,11 +2411,10 @@ extension AudioPlayerController {
         }
 
         holdingReconnectInFlight = true
-
-        // Snapshot the attribution *now*: the `.playing` state observer runs
-        // `leaveHoldingPattern()` (which resets the trigger) during the await
-        // below, so reading it after the await would lose the credit. See #517.
-        let attemptTrigger = holdingReconnectTrigger
+        // For the `.playing` observer, which usually credits the recovery. The
+        // code after the await uses `trigger`, since the observer's
+        // `leaveHoldingPattern()` resets the property meanwhile. See #517.
+        holdingReconnectTrigger = trigger
 
         #if os(iOS) || os(tvOS)
         guard activateAudioSession() else {
@@ -2443,15 +2435,9 @@ extension AudioPlayerController {
             // looks usable; if it went unsatisfied mid-attempt, suspend and
             // wait for the `→ satisfied` edge.
             rescheduleHoldingFallbackIfSatisfied()
-        } else if let stallStart = stallStartTime {
-            let totalStallTime = Date().timeIntervalSince(stallStart)
-            Log(.info, category: .playback, "Recovery successful after \(String(format: "%.1f", totalStallTime))s (holding pattern, \(attemptTrigger.rawValue))")
-            captureRecoveryIfNeeded(method: attemptTrigger)
-            backoffTimer.reset()
-            leaveHoldingPattern()
         } else {
-            // Playing again, but the stall was already resolved by someone else;
-            // just clear backoff state quietly.
+            // Credits nothing if the `.playing` observer already closed the stall.
+            captureRecoveryIfNeeded(method: trigger)
             backoffTimer.reset()
             leaveHoldingPattern()
         }
@@ -2574,6 +2560,24 @@ extension AudioPlayerController {
         return player.state == .playing
     }
 
+    /// Closes an open stall when the player reaches `.playing`, whichever attempt
+    /// got it there. An attempt watches its own connect for only a few seconds, but
+    /// `MP3Streamer` keeps retrying after that, so audio can return while the next
+    /// attempt is still sleeping. A holding-pattern timer then wakes to a pattern
+    /// already left and returns, which would leave the stall open for good (#1254).
+    ///
+    /// `player.isPlaying` screens out a `.playing` from before the stall that the
+    /// state stream delivers after it.
+    private func closeStallOnPlaying() {
+        guard stallStartTime != nil, player.isPlaying else { return }
+        // Entering the holding pattern resets the backoff, so a non-zero count means
+        // a later stall has restarted the bounded ramp, and the ramp gets the credit.
+        let isHolding = holdingPatternEngaged && backoffTimer.numberOfAttempts == 0
+        captureRecoveryIfNeeded(method: isHolding ? holdingReconnectTrigger : nil)
+        // So the next stall starts a fresh ramp even if this one's timer still sleeps.
+        backoffTimer.reset()
+    }
+
     /// Credits a successful stall/outage recovery, once per stall episode
     /// (guarded on `stallStartTime`).
     ///
@@ -2586,11 +2590,13 @@ extension AudioPlayerController {
         guard let stallStart = self.stallStartTime else { return }
         let playerType = self.resolvedPlayerType
         let recoveryMethod = method ?? (backoffTimer.numberOfAttempts > 0 ? .retryWithBackoff : .automaticReconnect)
+        let stallDuration = Date().timeIntervalSince(stallStart)
+        Log(.info, category: .playback, "Recovery successful after \(String(format: "%.1f", stallDuration))s (\(recoveryMethod.rawValue))")
         analytics.capture(StallRecoveryEvent(
             playerType: playerType,
             successful: true,
             attempts: Int(self.backoffTimer.numberOfAttempts),
-            stallDuration: Date().timeIntervalSince(stallStart),
+            stallDuration: stallDuration,
             reason: .bufferUnderrun,
             recoveryMethod: recoveryMethod,
             sessionID: sessionID
