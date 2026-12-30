@@ -83,14 +83,15 @@ public extension NotificationCenter {
     ///   - messageType: The type of message to observe.
     ///   - observer: A closure called when a matching message is posted.
     /// - Returns: An observation token. Remove the observer by calling `removeObserver(_:)` with this token,
-    ///   or let the token be deallocated to automatically remove the observer.
+    ///   or let the token be deallocated to automatically remove the observer. The observer lives only as
+    ///   long as the token, so a caller that wants messages has to store it.
     @MainActor
     func addMainActorObserver<M: MainActorNotificationMessage>(
         of subject: M.Subject? = nil,
         for messageType: M.Type,
         using observer: @escaping @MainActor (M) -> Void
     ) -> any NSObjectProtocol where M.Subject: AnyObject {
-        addObserver(
+        let rawObserver = addObserver(
             forName: M.name,
             object: subject,
             queue: .main
@@ -100,6 +101,24 @@ public extension NotificationCenter {
                     observer(message)
                 }
             }
+        }
+        return MainActorObservationToken(center: self, rawObserver: rawObserver)
+    }
+
+    /// Removes the observer that `observer` identifies.
+    ///
+    /// `NotificationCenter` matches observers by identity, so it does not recognize the token
+    /// `addMainActorObserver(of:for:using:)` returns, which wraps the observer the center actually holds.
+    /// This overload unwraps such a token and passes any other observer through unchanged. Removing an
+    /// observer that was already removed has no effect.
+    ///
+    /// - Parameter observer: A token from `addMainActorObserver(of:for:using:)`, or any other observer.
+    func removeObserver(_ observer: any NSObjectProtocol) {
+        // `as Any` selects Foundation's `removeObserver(_:)` rather than recursing into this overload.
+        if let token = observer as? MainActorObservationToken {
+            removeObserver(token.rawObserver as Any)
+        } else {
+            removeObserver(observer as Any)
         }
     }
 
@@ -120,6 +139,28 @@ public extension NotificationCenter {
         var sequence = MainActorNotificationMessageSequence<M>(center: self, subject: subject)
         sequence.onSubscribed = onSubscribed
         return sequence
+    }
+}
+
+// MARK: - MainActorObservationToken
+
+/// Ties an observer's registration to the lifetime of this object.
+///
+/// `NotificationCenter` retains the observer that `addObserver(forName:object:queue:using:)` returns until it
+/// is explicitly removed, so dropping that observer leaves its closure registered. Dropping this token
+/// removes it.
+private final class MainActorObservationToken: NSObject {
+    /// The observer `center` holds, and the only object it can match in `removeObserver(_:)`.
+    let rawObserver: any NSObjectProtocol
+    private let center: NotificationCenter
+
+    init(center: NotificationCenter, rawObserver: any NSObjectProtocol) {
+        self.center = center
+        self.rawObserver = rawObserver
+    }
+
+    deinit {
+        center.removeObserver(rawObserver as Any)
     }
 }
 
