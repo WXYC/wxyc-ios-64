@@ -93,10 +93,14 @@ public struct ConcertEntityQuery: EntityQuery {
             .compactMap(ConcertEntity.init(concert:))
     }
 
-    /// Looks `ids` up in the curated window, then fetches the rest one by one:
-    /// a past, uncurated, or later-page concert is still a valid id. Only a 404
-    /// leaves an id out; any other error is thrown. A failed window fetch only
-    /// means every id is fetched individually.
+    /// The most ids fetched directly, without trying the curated window first.
+    private static let directLookupLimit = 5
+
+    /// Fetches a few `ids` directly, so opening one concert doesn't wait for the
+    /// whole curated window. A larger batch is looked up in the window first,
+    /// and only the rest are fetched by id: a past, uncurated, or later-page
+    /// concert is still a valid id. A failed window fetch only means every id
+    /// is fetched individually.
     private func resolveConcerts(for ids: [Int]) async throws -> [Concert] {
         if let source {
             return await source(ids)
@@ -104,17 +108,33 @@ public struct ConcertEntityQuery: EntityQuery {
         guard !ids.isEmpty else { return [] }
 
         let requested = Set(ids)
-        let window = (try? await curatedWindow()) ?? []
-        var concerts = window.filter { requested.contains($0.id) }
+        guard requested.count > Self.directLookupLimit else {
+            return try await fetchConcerts(requested)
+        }
 
-        for id in requested.subtracting(concerts.map(\.id)) {
-            do {
-                concerts.append(try await concertsFetching.fetchConcert(id: id))
-            } catch let error as HTTPStatusError where error.statusCode == 404 {
-                continue
+        let window = (try? await curatedWindow()) ?? []
+        let found = window.filter { requested.contains($0.id) }
+        return try await found + fetchConcerts(requested.subtracting(found.map(\.id)))
+    }
+
+    /// Fetches `ids` by id, all at once. Only a 404 leaves an id out; any other
+    /// error is thrown.
+    private func fetchConcerts(_ ids: Set<Int>) async throws -> [Concert] {
+        let fetcher = concertsFetching
+        return try await withThrowingTaskGroup(of: Concert?.self) { group in
+            for id in ids {
+                group.addTask {
+                    do {
+                        return try await fetcher.fetchConcert(id: id)
+                    } catch let error as HTTPStatusError where error.statusCode == 404 {
+                        return nil
+                    }
+                }
+            }
+            return try await group.reduce(into: []) { concerts, concert in
+                if let concert { concerts.append(concert) }
             }
         }
-        return concerts
     }
 
     /// Fetches the same curated window `ToursNearMeQuery` answers from.

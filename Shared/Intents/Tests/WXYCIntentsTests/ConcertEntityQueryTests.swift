@@ -75,17 +75,29 @@ struct ConcertEntityQueryTests {
 
     // MARK: - Zero-argument query
 
-    @Test("the zero-argument query looks ids up in the curated window without fetching them one by one")
-    func defaultQueryResolvesFromCuratedWindow() async throws {
-        let fetcher = StubConcertsFetcher(pages: [.window([
-            .stub(id: 1, headliningArtistRaw: "Jessica Pratt"),
-            .stub(id: 2, headliningArtistRaw: "Juana Molina"),
-        ])])
+    @Test("the zero-argument query fetches a single concert without waiting for the curated window")
+    func defaultQueryFetchesSingleConcertDirectly() async throws {
+        let fetcher = StubConcertsFetcher(
+            pages: [.window([.stub(id: 2, headliningArtistRaw: "Juana Molina")])],
+            concertsByID: [2: .stub(id: 2, headliningArtistRaw: "Juana Molina")]
+        )
         let juanaID = try #require(ConcertID(concertID: 2))
 
         let entities = try await makeDefaultQuery(fetcher).entities(for: [juanaID])
 
         #expect(entities.map(\.headlinerName) == ["Juana Molina"])
+        #expect(fetcher.requests.isEmpty)
+        #expect(fetcher.concertIDRequests == [2])
+    }
+
+    @Test("the zero-argument query looks a large batch up in the curated window without fetching each id")
+    func defaultQueryResolvesLargeBatchFromCuratedWindow() async throws {
+        let fetcher = StubConcertsFetcher(pages: [.window((1...7).map { .stub(id: $0) })])
+        let ids = try (1...6).map { try #require(ConcertID(concertID: $0)) }
+
+        let entities = try await makeDefaultQuery(fetcher).entities(for: ids)
+
+        #expect(entities.map(\.id) == ids)
         #expect(fetcher.requests.map(\.curated) == [true])
         #expect(fetcher.concertIDRequests.isEmpty)
     }
@@ -93,20 +105,20 @@ struct ConcertEntityQueryTests {
     @Test("the zero-argument query fetches ids outside the window, and one missing id doesn't fail the rest")
     func defaultQueryFallsBackToFetchingByID() async throws {
         let fetcher = StubConcertsFetcher(
-            pages: [.window([.stub(id: 1, headliningArtistRaw: "Jessica Pratt")])],
-            concertsByID: [2: .stub(id: 2, headliningArtistRaw: "Juana Molina")]
+            pages: [.window((1...5).map { .stub(id: $0) })],
+            concertsByID: [6: .stub(id: 6)]
         )
-        let ids = try [2, 999, 1].map { try #require(ConcertID(concertID: $0)) }
+        let ids = try [6, 999, 1, 2, 3, 4, 5].map { try #require(ConcertID(concertID: $0)) }
 
         let entities = try await makeDefaultQuery(fetcher).entities(for: ids)
 
-        #expect(entities.map(\.headlinerName) == ["Juana Molina", "Jessica Pratt"])
-        #expect(Set(fetcher.concertIDRequests) == [2, 999])
+        #expect(entities.map(\.id.concertID) == [6, 1, 2, 3, 4, 5])
+        #expect(Set(fetcher.concertIDRequests) == [6, 999])
     }
 
     @Test("the zero-argument query still resolves a cancelled concert by id")
     func defaultQueryResolvesCancelledConcert() async throws {
-        let fetcher = StubConcertsFetcher(pages: [.window([.stub(id: 1, status: .cancelled)])])
+        let fetcher = StubConcertsFetcher(pages: [], concertsByID: [1: .stub(id: 1, status: .cancelled)])
         let id = try #require(ConcertID(concertID: 1))
 
         let entities = try await makeDefaultQuery(fetcher).entities(for: [id])
@@ -139,8 +151,11 @@ struct ConcertEntityQueryTests {
         ] as [any Error]
     )
     func defaultQueryReportsFailedLookup(error: any Error) async throws {
-        // Id 1 is in the window, so what fails the batch is id 2's own lookup.
-        let fetcher = ScriptedConcertsFetcher(window: .success([.stub(id: 1)]), byID: [2: .failure(error)])
+        // Id 1 resolves, so what fails the batch is id 2's own lookup.
+        let fetcher = ScriptedConcertsFetcher(
+            window: .success([]),
+            byID: [1: .success(.stub(id: 1)), 2: .failure(error)]
+        )
         let ids = try [1, 2].map { try #require(ConcertID(concertID: $0)) }
 
         await #expect(throws: (any Error).self) {
@@ -152,13 +167,13 @@ struct ConcertEntityQueryTests {
     func defaultQuerySurvivesFailedWindowFetch() async throws {
         let fetcher = ScriptedConcertsFetcher(
             window: .failure(URLError(.timedOut)),
-            byID: [1: .success(.stub(id: 1, headliningArtistRaw: "Jessica Pratt"))]
+            byID: Dictionary(uniqueKeysWithValues: (1...6).map { ($0, .success(.stub(id: $0))) })
         )
-        let id = try #require(ConcertID(concertID: 1))
+        let ids = try (1...6).map { try #require(ConcertID(concertID: $0)) }
 
-        let entities = try await makeDefaultQuery(fetcher).entities(for: [id])
+        let entities = try await makeDefaultQuery(fetcher).entities(for: ids)
 
-        #expect(entities.map(\.headlinerName) == ["Jessica Pratt"])
+        #expect(entities.map(\.id) == ids)
     }
 
     @Test("in the widget process, ids and suggestions both report the failure")
