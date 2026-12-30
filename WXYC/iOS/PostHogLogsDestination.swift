@@ -62,9 +62,10 @@ struct PostHogSDKLoggerEmitter: PostHogLogEmitter {
 /// lines reach the emitter only through the bug-report push, never from here.
 ///
 /// Registered via `Logger.addDestination(_:)` at app launch. The incoming
-/// `message` is the fully formatted log string from `Logger`; the prefix is
-/// stripped (shared with `SentryLogsDestination`) so the body carries only the
-/// developer-authored message, and the category is lifted into an attribute.
+/// `message` is the fully formatted log string from `Logger`; ``LogLine`` strips
+/// the prefix so the body carries only the developer-authored message, and the
+/// category is lifted into an attribute. A message without the prefix is
+/// forwarded whole.
 struct PostHogLogsDestination: LogDestination {
     private let emitter: any PostHogLogEmitter
 
@@ -73,7 +74,7 @@ struct PostHogLogsDestination: LogDestination {
     }
 
     func receive(level: LogLevel, category: LogCategory, message: String) {
-        let body = SentryLogsDestination.stripFormattedPrefix(from: message)
+        let body = LogLine(message)?.body ?? message
         let attributes: [String: Any] = ["category": category.rawValue]
 
         switch level {

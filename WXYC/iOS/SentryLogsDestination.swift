@@ -72,7 +72,7 @@ struct SentryLogsDestination: LogDestination {
     func receive(level: LogLevel, category: LogCategory, message: String) {
         guard level >= .info else { return }
 
-        let body = Self.stripFormattedPrefix(from: message)
+        let body = LogLine(message)?.body ?? message
         let attributes: [String: Any] = ["category": category.rawValue]
 
         switch level {
@@ -81,18 +81,5 @@ struct SentryLogsDestination: LogDestination {
         case .error: emitter.error(body, attributes: attributes)
         default: break // .debug filtered above; future levels degrade silently
         }
-    }
-
-    /// Removes Logger's formatted prefix, returning only the developer-authored body.
-    ///
-    /// `Logger` emits messages in the shape
-    /// `"<timestamp> <file>:<line> <function> [<category>/<level>] <body>"`.
-    /// We anchor on the `[<category>/<level>] ` token because it's the only
-    /// bracketed token in the format and is followed by `"] "`. If the marker
-    /// is missing (e.g. the format changes), the original message is returned
-    /// unmodified so the body still reaches Sentry.
-    static func stripFormattedPrefix(from message: String) -> String {
-        guard let markerEnd = message.range(of: "] ") else { return message }
-        return String(message[markerEnd.upperBound...])
     }
 }
