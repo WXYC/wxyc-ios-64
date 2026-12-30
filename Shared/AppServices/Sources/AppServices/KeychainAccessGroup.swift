@@ -77,8 +77,7 @@ public enum KeychainAccessGroup {
     )
 
     /// Validates a declared group, so tests can drive every case without a
-    /// bundle. Plain value injection rather than a protocol seam, matching
-    /// `BuildEnvironment.init(isDebugBuild:...)` in `Core`.
+    /// bundle. Plain value injection rather than a protocol seam.
     internal static func resolve(declared: String?) -> String? {
         // A prefix is required, not merely a suffix match. In an unsigned build
         // `$(AppIdentifierPrefix)` expands to nothing, leaving the bare
