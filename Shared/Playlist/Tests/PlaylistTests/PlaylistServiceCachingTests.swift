@@ -7,6 +7,7 @@
 //  - Cache expiration handling
 //  - Background refresh always fetching fresh data
 //  - Regular fetching caching results
+//  - fetchPlaylist(), the widget read, never caching a failed or cancelled fetch
 //
 //  Created by Jake Bromberg on 12/04/25.
 //  Copyright © 2025 WXYC. All rights reserved.
@@ -157,6 +158,93 @@ struct PlaylistServiceCachingTests {
         #expect(cached.playcuts.first?.songTitle == "Same Song")
     }
 
+    // MARK: - fetchPlaylist Tests
+
+    @Test(
+        "fetchPlaylist does not cache a content-empty fetch",
+        arguments: [Playlist.empty, .stub(onAir: .automation)]
+    )
+    func fetchPlaylistDoesNotCacheEmptyFetch(emptyPlaylist: Playlist) async throws {
+        // Given - nothing cached, and a fetch that failed (or carried only an `onAir` value)
+        let cacheCoordinator = CacheCoordinator(cache: InMemoryCache())
+        let mockFetcher = MockPlaylistFetcher()
+        mockFetcher.playlistToReturn = emptyPlaylist
+        let service = PlaylistService(
+            fetcher: mockFetcher,
+            interval: 30,
+            cacheCoordinator: cacheCoordinator
+        )
+
+        // When
+        let failed = await service.fetchPlaylist()
+
+        // Then - the caller sees the empty result, and the cache still reads as a miss
+        #expect(failed == emptyPlaylist)
+        #expect(await cacheCoordinator.allEntries().isEmpty)
+        #expect(await service.isCacheExpired())
+
+        // And - the next read goes back to the network, and its good result is cached
+        mockFetcher.playlistToReturn = .stub(playcuts: [.stub(songTitle: "la paradoja", artistName: "Juana Molina")])
+        let recovered = await service.fetchPlaylist()
+
+        #expect(recovered.playcuts.first?.songTitle == "la paradoja")
+        #expect(mockFetcher.callCount == 2)
+        #expect(await service.isCacheExpired() == false)
+    }
+
+    @Test("fetchPlaylist does not cache the result of a cancelled task", .timeLimit(.minutes(1)))
+    func fetchPlaylistDoesNotCacheCancelledFetch() async throws {
+        // Given - a fetch that returns a full playlist only once its task is cancelled, so the
+        // empty-playlist check cannot be what keeps it out of the cache
+        let cacheCoordinator = CacheCoordinator(cache: InMemoryCache())
+        let fetcher = CancellationAwaitingFetcher()
+        let service = PlaylistService(
+            fetcher: fetcher,
+            interval: 30,
+            cacheCoordinator: cacheCoordinator
+        )
+
+        // When - the task is cancelled with the fetch in flight
+        let task = Task { await service.fetchPlaylist() }
+        while await fetcher.hasStarted == false {
+            await Task.yield()
+        }
+        task.cancel()
+        let playlist = await task.value
+
+        // Then
+        #expect(playlist.playcuts.first?.songTitle == "Back, Baby")
+        #expect(await cacheCoordinator.allEntries().isEmpty)
+        #expect(await service.isCacheExpired())
+    }
+
+    @Test("fetchPlaylist serves a live cached playlist without fetching")
+    func fetchPlaylistKeepsLiveCachedPlaylist() async throws {
+        // Given - a good cached playlist and a fetcher that would fail
+        let cacheCoordinator = CacheCoordinator(cache: InMemoryCache())
+        await cacheCoordinator.set(
+            value: Playlist.stub(playcuts: [.stub(songTitle: "la paradoja", artistName: "Juana Molina")]),
+            for: PlaylistCacheKey.playlist,
+            lifespan: 15 * 60
+        )
+        let mockFetcher = MockPlaylistFetcher()
+        mockFetcher.playlistToReturn = .empty
+        let service = PlaylistService(
+            fetcher: mockFetcher,
+            interval: 30,
+            cacheCoordinator: cacheCoordinator
+        )
+
+        // When
+        let playlist = await service.fetchPlaylist()
+
+        // Then
+        #expect(playlist.playcuts.first?.songTitle == "la paradoja")
+        #expect(mockFetcher.callCount == 0)
+        let surviving: Playlist = try await cacheCoordinator.value(for: PlaylistCacheKey.playlist)
+        #expect(surviving == playlist)
+    }
+
     // MARK: - Regular Fetching Caching Tests
 
     @Test("Regular fetching caches results", .timeLimit(.minutes(1)))
@@ -231,5 +319,21 @@ struct PlaylistServiceCachingTests {
 
         // Then - Should succeed
         #expect(cached.playcuts.first?.songTitle == "Recent Song")
+    }
+}
+
+// MARK: - Test Doubles
+
+/// A fetcher that suspends until its surrounding task is cancelled, then returns a full playlist
+/// anyway: the response that lands just as the caller gives up.
+private actor CancellationAwaitingFetcher: PlaylistFetcherProtocol {
+    private(set) var hasStarted = false
+
+    func fetchPlaylist() async -> Playlist {
+        hasStarted = true
+        while !Task.isCancelled {
+            await Task.yield()
+        }
+        return .stub(playcuts: [.stub(songTitle: "Back, Baby", artistName: "Jessica Pratt")])
     }
 }
