@@ -30,7 +30,7 @@ struct PlayPausePressGate {
     static let window: Duration = .milliseconds(500)
 
     private let now: @Sendable () -> ContinuousClock.Instant
-    private var lastPress: (path: Path, time: ContinuousClock.Instant, cancelledStart: Bool)?
+    private var lastPress: (path: Path, time: ContinuousClock.Instant)?
 
     init(now: @escaping @Sendable () -> ContinuousClock.Instant) {
         self.now = now
@@ -42,19 +42,9 @@ struct PlayPausePressGate {
         return lastPress.time.duration(to: now()) < Self.window
     }
 
-    /// Whether a remote play belongs to a press whose view toggle has just cancelled a start.
-    ///
-    /// While a stream connects, the view's toggle means stop, but the system shows paused and sends play.
-    /// The explicit command says what the button offered, so the start has to go on.
-    var remotePlayRestoresStart: Bool {
-        isSecondDelivery(via: .remoteCommand) && lastPress?.cancelledStart == true
-    }
-
     /// Records a press that was acted on. Call it after acting: starting playback can hold the main actor
     /// longer than the window, and the second delivery waits behind it.
-    ///
-    /// - Parameter cancelledStart: Whether the press stopped a stream that was not playing yet.
-    mutating func recordPress(via path: Path, cancelledStart: Bool = false) {
-        lastPress = (path, now(), cancelledStart)
+    mutating func recordPress(via path: Path) {
+        lastPress = (path, now())
     }
 }
