@@ -10,6 +10,7 @@
 
 import Foundation
 import Observation
+import Synchronization
 
 /// A backport of the `Observations` struct for older OS versions.
 /// It provides an `AsyncSequence` interface for observing changes to `@Observable` properties.
@@ -40,38 +41,51 @@ public struct Observations<Element: Sendable>: AsyncSequence, Sendable {
     private static func createStream(_ apply: @escaping @MainActor @Sendable () -> Element) -> AsyncStream<Element> {
         AsyncStream { continuation in
             let loop = ObservationLoop(apply: apply, continuation: continuation)
+            // Runs when the consuming task is cancelled or the last iterator goes away. The stream
+            // drops this handler once it has run, and with it the last lasting reference to `loop`.
+            continuation.onTermination = { _ in
+                loop.terminate()
+            }
             Task { @MainActor in
-                loop.start()
+                loop.step()
             }
         }
     }
-    
-    @MainActor
-    private class ObservationLoop {
-        let apply: @MainActor @Sendable () -> Element
-        let continuation: AsyncStream<Element>.Continuation
-        private var isTerminated = false
-        
-        nonisolated init(apply: @escaping @MainActor @Sendable () -> Element, continuation: AsyncStream<Element>.Continuation) {
-            self.apply = apply
+
+    /// Evaluates the tracked closure and re-registers for its next change, until the stream terminates.
+    private final class ObservationLoop: Sendable {
+        /// The tracked closure, or `nil` once the stream has terminated. Termination arrives on any
+        /// thread, while `step()` runs on the main actor.
+        private let apply: Mutex<(@MainActor @Sendable () -> Element)?>
+        private let continuation: AsyncStream<Element>.Continuation
+
+        init(apply: @escaping @MainActor @Sendable () -> Element, continuation: AsyncStream<Element>.Continuation) {
+            self.apply = Mutex(apply)
             self.continuation = continuation
         }
-        
-        func start() {
-            guard !isTerminated else { return }
-            
+
+        /// Stops the loop and releases the tracked closure along with everything it captured.
+        func terminate() {
+            // The closure is handed out of the lock so that its captures deallocate outside it.
+            _ = apply.withLock { $0.take() }
+        }
+
+        @MainActor
+        func step() {
+            guard let apply = apply.withLock({ $0 }) else { return }
+
+            // The observed object keeps `onChange` until its next mutation, which may never come,
+            // so `onChange` must not keep the loop alive.
             let result = withObservationTracking {
                 apply()
-            } onChange: {
+            } onChange: { [weak self] in
                 Task { @MainActor in
-                    guard !self.isTerminated else { return }
-                    self.start()
+                    self?.step()
                 }
             }
-            
-            let yieldResult = continuation.yield(result)
-            if case .terminated = yieldResult {
-                isTerminated = true
+
+            if case .terminated = continuation.yield(result) {
+                terminate()
             }
         }
     }
