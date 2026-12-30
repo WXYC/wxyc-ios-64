@@ -21,7 +21,7 @@ stateDiagram-v2
         stalled --> idle : stop()
         playing --> error : HTTP .error / player .error
         buffering --> error : HTTP .error
-        connecting --> error : connect() throws
+        connecting --> error : connect() throws / HTTP .error
         error --> idle : stop()
         error --> connecting : play() [calls stop() first]
         stalled --> connecting : play() [calls stop() first]
@@ -32,17 +32,21 @@ stateDiagram-v2
         playing --> paused : pause()
 
         state "Reconnect Logic" as Reconnect {
-            playing --> reconnecting : HTTP .disconnected
-            buffering --> reconnecting : HTTP .disconnected
-            stalled --> reconnecting : HTTP .disconnected
-            reconnecting --> connecting : backoff timer fires
+            playing --> reconnecting : HTTP .disconnected, then backoff timer fires
+            buffering --> reconnecting : HTTP .disconnected, then backoff timer fires
+            stalled --> reconnecting : HTTP .disconnected, then backoff timer fires
+            error --> reconnecting : backoff timer fires
+            reconnecting --> buffering : HTTP .connected
+            reconnecting --> error : HTTP .error / startup timeout
         }
 
         note right of idle
             .disconnected events are
             IGNORED in connecting,
             reconnecting, idle, paused,
-            and error states
+            and error states.
+            EVERY HTTP and player event
+            is ignored in idle
         end note
     }
 ```
@@ -138,6 +142,16 @@ The `stop()` sequence depends on this ordering:
 1. `stateBox.isPlaying = false` -- in-flight scheduling blocks see this immediately
 2. `schedulingQueue.sync { playerNode.stop() }` -- drains queue, then clears buffers
 3. `scheduleBuffers()` guards on `stateBox.isPlaying` as defense-in-depth
+
+## Reconnect Attempts
+
+`.reconnecting` means an attempt is in flight. While the streamer waits out the backoff before an attempt, it stays in the state the failure left it in, which is `.error` for an HTTP error or a startup timeout. Each attempt re-arms the startup watchdog and then enters `.reconnecting`, so that a failure or a timeout of that attempt counts against the ramp. `HTTPStreamClient.connect()` never throws: it starts the request and returns, and the outcome arrives later as an event. When the ramp is exhausted the streamer settles in `.error` and yields one `.error` event.
+
+The ramp resets when the server responds (`.connected`), on `stop()`, on a `play()` that replaces a stuck session, and after exhaustion.
+
+## Events Queued Across stop()
+
+`stop()` cannot retract events that the HTTP client or the audio player has already queued, so an `.idle` streamer drops every event it receives. If `stop()` lands while `connect()` is still running, the connection may open afterwards; the streamer then disconnects it as soon as `connect()` returns.
 
 ## State Mapping
 
