@@ -93,14 +93,15 @@ public struct ConcertEntityQuery: EntityQuery {
             .compactMap(ConcertEntity.init(concert:))
     }
 
-    /// The most ids fetched directly, without trying the curated window first.
+    /// The most ids fetched directly, without trying the curated window first,
+    /// and the most by-id requests in flight at once.
     private static let directLookupLimit = 5
 
     /// Fetches a few `ids` directly, so opening one concert doesn't wait for the
     /// whole curated window. A larger batch is looked up in the window first,
     /// and only the rest are fetched by id: a past, uncurated, or later-page
-    /// concert is still a valid id. A failed window fetch only means every id
-    /// is fetched individually.
+    /// concert is still a valid id. A failed window fetch throws rather than
+    /// sending a request per id to a server that is already failing.
     private func resolveConcerts(for ids: [Int]) async throws -> [Concert] {
         if let source {
             return await source(ids)
@@ -112,17 +113,21 @@ public struct ConcertEntityQuery: EntityQuery {
             return try await fetchConcerts(requested)
         }
 
-        let window = (try? await curatedWindow()) ?? []
-        let found = window.filter { requested.contains($0.id) }
+        let found = try await curatedWindow().filter { requested.contains($0.id) }
         return try await found + fetchConcerts(requested.subtracting(found.map(\.id)))
     }
 
-    /// Fetches `ids` by id, all at once. Only a 404 leaves an id out; any other
-    /// error is thrown.
+    /// Fetches `ids` by id, up to `directLookupLimit` at a time. Only a 404
+    /// leaves an id out; any other error is thrown.
     private func fetchConcerts(_ ids: Set<Int>) async throws -> [Concert] {
         let fetcher = concertsFetching
         return try await withThrowingTaskGroup(of: Concert?.self) { group in
-            for id in ids {
+            var concerts: [Concert] = []
+            for (index, id) in ids.enumerated() {
+                // Each request past the limit waits for an earlier one to finish.
+                if index >= Self.directLookupLimit, let concert = try await group.next() ?? nil {
+                    concerts.append(concert)
+                }
                 group.addTask {
                     do {
                         return try await fetcher.fetchConcert(id: id)
@@ -131,9 +136,10 @@ public struct ConcertEntityQuery: EntityQuery {
                     }
                 }
             }
-            return try await group.reduce(into: []) { concerts, concert in
-                if let concert { concerts.append(concert) }
+            for try await case let concert? in group {
+                concerts.append(concert)
             }
+            return concerts
         }
     }
 
