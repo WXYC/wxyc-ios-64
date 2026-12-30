@@ -19,9 +19,8 @@ stateDiagram-v2
         buffering --> idle : stop()
         connecting --> idle : stop()
         stalled --> idle : stop()
-        playing --> error : HTTP .error / player .error
-        buffering --> error : HTTP .error
-        connecting --> error : connect() throws / HTTP .error
+        playing --> error : player .error
+        connecting --> error : connect() throws
         error --> idle : stop()
         error --> connecting : play() [calls stop() first]
         stalled --> connecting : play() [calls stop() first]
@@ -32,12 +31,13 @@ stateDiagram-v2
         playing --> paused : pause()
 
         state "Reconnect Logic" as Reconnect {
-            playing --> reconnecting : HTTP .disconnected, then backoff timer fires
-            buffering --> reconnecting : HTTP .disconnected, then backoff timer fires
-            stalled --> reconnecting : HTTP .disconnected, then backoff timer fires
-            error --> reconnecting : backoff timer fires
+            playing --> reconnecting : HTTP .disconnected / .error
+            buffering --> reconnecting : HTTP .disconnected / .error / startup timeout
+            stalled --> reconnecting : HTTP .disconnected / .error
+            connecting --> reconnecting : HTTP .error / startup timeout
+            reconnecting --> reconnecting : HTTP .error / startup timeout
             reconnecting --> buffering : HTTP .connected
-            reconnecting --> error : HTTP .error / startup timeout
+            reconnecting --> error : backoff exhausted, no audio played yet
         }
 
         note right of idle
@@ -145,7 +145,18 @@ The `stop()` sequence depends on this ordering:
 
 ## Reconnect Attempts
 
-`.reconnecting` means an attempt is in flight. While the streamer waits out the backoff before an attempt, it stays in the state the failure left it in, which is `.error` for an HTTP error or a startup timeout. Each attempt re-arms the startup watchdog and then enters `.reconnecting`, so that a failure or a timeout of that attempt counts against the ramp. `HTTPStreamClient.connect()` never throws: it starts the request and returns, and the outcome arrives later as an event. When the ramp is exhausted the streamer settles in `.error` and yields one `.error` event.
+`.reconnecting` covers the whole ramp: every backoff wait and every attempt. The streamer never publishes `.error` between attempts, because `AudioPlayerController` reads `.error` as a request that has ended. It would show play instead of pause, treat a tap as a new play, and restart the ramp when the app is foregrounded.
+
+`HTTPStreamClient.connect()` never throws: it starts the request and returns, and the outcome arrives later as an event. Each attempt arms the startup watchdog as it starts, so an attempt that gets no answer also counts against the ramp. The watchdog is disarmed during backoff waits.
+
+How an exhausted ramp ends depends on whether this session has played audio:
+
+| Audio played? | State | Event | What happens next |
+|---------------|-------|-------|-------------------|
+| No | `.error` | `.error` | The start failed. The listener can retry. |
+| Yes | `.reconnecting` | `.stall` | The controller takes over with its own ramp and then its uncapped holding pattern. |
+
+The two ramps run one after the other. The controller's `play()` starts a fresh session, so the same outage is not handed over twice.
 
 The ramp resets when the server responds (`.connected`), on `stop()`, on a `play()` that replaces a stuck session, and after exhaustion.
 
@@ -201,4 +212,4 @@ The `.disconnected` handler only triggers `attemptReconnect()` from these states
 | `.reconnecting` | No | Already reconnecting |
 | `.idle` | No | Intentional stop |
 | `.paused` | No | User paused |
-| `.error` | No | Already in error handling |
+| `.error` | No | The session has already ended |
