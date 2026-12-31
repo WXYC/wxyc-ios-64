@@ -2,7 +2,7 @@
 //  MetricKitDiagnosticMapperTests.swift
 //  Analytics
 //
-//  Verifies MetricKit hang diagnostic JSON maps to a PostHog
+//  Verifies MetricKit hang and system-kill diagnostic JSON maps to a PostHog
 //  `$exception` event carrying `source = metrickit` and the call-stack frames.
 //
 //  Created by Jake Bromberg on 10/18/26.
@@ -49,7 +49,7 @@ struct MetricKitDiagnosticMapperTests {
 
     @Test("Hang maps to a metrickit $exception with the attributed thread's heaviest path, oldest frame first")
     func mapsHang() throws {
-        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(Self.hangJSON.utf8)))
+        let event = try #require(MetricKitDiagnosticMapper.event(kind: .hang, json: Data(Self.hangJSON.utf8)))
 
         #expect(type(of: event).name == "$exception")
         let props = try #require(event.properties)
@@ -65,7 +65,7 @@ struct MetricKitDiagnosticMapperTests {
     /// The app may have recovered from a hang, so it is not `fatal`, which only a crash is.
     @Test("Exception level is error")
     func exceptionLevel() throws {
-        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(Self.hangJSON.utf8)))
+        let event = try #require(MetricKitDiagnosticMapper.event(kind: .hang, json: Data(Self.hangJSON.utf8)))
         #expect(try #require(event.properties)["$exception_level"] as? String == "error")
     }
 
@@ -74,7 +74,7 @@ struct MetricKitDiagnosticMapperTests {
     @Test("Every frame has the Apple frame shape PostHog accepts")
     func framesHaveAppleShape() throws {
         let event = try #require(
-            MetricKitDiagnosticMapper.event(json: Data(Self.hangJSON.utf8), appBinaryName: "WXYC")
+            MetricKitDiagnosticMapper.event(kind: .hang, json: Data(Self.hangJSON.utf8), appBinaryName: "WXYC")
         )
         let frames = try Self.frames(Self.exception(try #require(event.properties)))
 
@@ -96,7 +96,7 @@ struct MetricKitDiagnosticMapperTests {
 
     @Test("Debug images list each referenced binary once, keyed to the frames' image_addr")
     func debugImages() throws {
-        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(Self.hangJSON.utf8)))
+        let event = try #require(MetricKitDiagnosticMapper.event(kind: .hang, json: Data(Self.hangJSON.utf8)))
         let props = try #require(event.properties)
 
         let images = try #require(props["$debug_images"] as? [[String: Any]])
@@ -115,7 +115,7 @@ struct MetricKitDiagnosticMapperTests {
         )
         let period = DateInterval(start: Date(timeIntervalSince1970: 1_800_000_000), duration: 86_400)
 
-        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(json.utf8), period: period))
+        let event = try #require(MetricKitDiagnosticMapper.event(kind: .hang, json: Data(json.utf8), period: period))
         let props = try #require(event.properties)
 
         #expect(try Self.exception(props)["value"] as? String == "App hang")
@@ -134,7 +134,7 @@ struct MetricKitDiagnosticMapperTests {
         }
         let json = #"{"callStackTree": {"callStacks": [{"threadAttributed": true, "callStackRootFrames": [\#(node)]}]}}"#
 
-        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(json.utf8), maxFrames: 16))
+        let event = try #require(MetricKitDiagnosticMapper.event(kind: .hang, json: Data(json.utf8), maxFrames: 16))
         let frames = try Self.frames(Self.exception(try #require(event.properties)))
 
         #expect(frames.count == 16)
@@ -155,7 +155,7 @@ struct MetricKitDiagnosticMapperTests {
         ]}]}}
         """
 
-        let event = try #require(MetricKitDiagnosticMapper.event(json: Data(json.utf8)))
+        let event = try #require(MetricKitDiagnosticMapper.event(kind: .hang, json: Data(json.utf8)))
         let props = try #require(event.properties)
         let frames = try Self.frames(Self.exception(props))
         let images = try #require(props["$debug_images"] as? [[String: Any]])
@@ -165,6 +165,58 @@ struct MetricKitDiagnosticMapperTests {
         #expect(frames.allSatisfy { $0["image_addr"] as? String == "0x0000000104000000" })
         #expect(images.count == 1)
         #expect(images.first?["image_addr"] as? String == "0x0000000104000000")
+    }
+
+    /// A crash diagnostic's call stack starts where the thread stopped: the root frame is the
+    /// innermost one, and its sub-frames walk out to dyld's `start`.
+    static let killJSON = """
+    {"callStackTree": {"callStackPerThread": true, "callStacks": [{"threadAttributed": true, "callStackRootFrames": [
+       {"binaryUUID": "KERNEL", "offsetIntoBinaryTextSegment": 4096, "sampleCount": 1, "binaryName": "libsystem_kernel.dylib", "address": 6443499520,
+        "subFrames": [
+          {"binaryUUID": "APP", "offsetIntoBinaryTextSegment": 20481, "sampleCount": 1, "binaryName": "WXYC", "address": 4362096641,
+           "subFrames": [
+             {"binaryUUID": "DYLD", "offsetIntoBinaryTextSegment": 8193, "sampleCount": 1, "binaryName": "dyld", "address": 6442459137}
+           ]}
+        ]}
+    ]}]},
+     "diagnosticMetaData": {"appVersion": "3.2.3", "exceptionType": 10, "signal": 9, "terminationReason": "Namespace SPRINGBOARD, Code 0x8badf00d"}}
+    """
+
+    @Test("A system kill maps to a fatal $exception carrying the reason iOS gave")
+    func mapsSystemKill() throws {
+        let event = try #require(MetricKitDiagnosticMapper.event(kind: .systemKill(.watchdog), json: Data(Self.killJSON.utf8)))
+        let props = try #require(event.properties)
+
+        #expect(props["source"] as? String == "metrickit")
+        #expect(props["diagnostic_kind"] as? String == "system_kill")
+        #expect(props["$exception_level"] as? String == "fatal")
+        #expect(props["termination_reason"] as? String == "Namespace SPRINGBOARD, Code 0x8badf00d")
+        #expect(props["diagnostic_app_version"] as? String == "3.2.3")
+        let exception = try Self.exception(props)
+        #expect(exception["type"] as? String == "WatchdogKill")
+        #expect(exception["value"] as? String == "iOS ended the app because it stopped responding")
+    }
+
+    /// PostHog wants the innermost frame last, the reverse of a crash diagnostic's own order.
+    @Test("A system kill's stack is reversed, so dyld start is first and the innermost frame last")
+    func reversesSystemKillStack() throws {
+        let event = try #require(MetricKitDiagnosticMapper.event(kind: .systemKill(.watchdog), json: Data(Self.killJSON.utf8)))
+        let frames = try Self.frames(Self.exception(try #require(event.properties)))
+
+        #expect(frames.compactMap { $0["module"] as? String } == ["dyld", "WXYC", "libsystem_kernel.dylib"])
+    }
+
+    /// PostHog groups on the type and the in-app frames, and a suspended app's stack looks the same
+    /// whatever ended it, so a shared type would merge different causes into one issue.
+    @Test("Each cause has its own exception type and value")
+    func systemKillsAreDistinct() throws {
+        let exceptions = try SystemKill.allCases.map { kill in
+            let event = try #require(MetricKitDiagnosticMapper.event(kind: .systemKill(kill), json: Data(Self.killJSON.utf8)))
+            return try Self.exception(try #require(event.properties))
+        }
+
+        #expect(Set(exceptions.compactMap { $0["type"] as? String }).count == SystemKill.allCases.count)
+        #expect(Set(exceptions.compactMap { $0["value"] as? String }).count == SystemKill.allCases.count)
     }
 
     private static func exception(_ props: [String: Any]) throws -> [String: Any] {
@@ -179,6 +231,6 @@ struct MetricKitDiagnosticMapperTests {
 
     @Test("Malformed or stackless JSON produces no event", arguments: ["not json", "{}", #"{"callStackTree":{"callStacks":[]}}"#])
     func rejectsUnusableJSON(json: String) {
-        #expect(MetricKitDiagnosticMapper.event(json: Data(json.utf8)) == nil)
+        #expect(MetricKitDiagnosticMapper.event(kind: .hang, json: Data(json.utf8)) == nil)
     }
 }

@@ -2,9 +2,10 @@
 //  MetricKitDiagnosticMapper.swift
 //  Analytics
 //
-//  Maps the JSON representation of an MXHangDiagnostic to a PostHog
-//  `$exception` event. Works on JSON so fixtures can stand in for
-//  MetricKit payloads, which cannot be constructed in tests.
+//  Maps the JSON representation of an MXHangDiagnostic, or of an
+//  MXCrashDiagnostic that records a system kill, to a PostHog `$exception`
+//  event. Works on JSON so fixtures can stand in for MetricKit payloads, which
+//  cannot be constructed in tests.
 //
 //  Created by Jake Bromberg on 10/18/26.
 //  Copyright © 2026 WXYC. All rights reserved.
@@ -12,7 +13,7 @@
 
 import Foundation
 
-/// Builds PostHog `$exception` events from MetricKit hang diagnostics.
+/// Builds PostHog `$exception` events from MetricKit hang and system-kill diagnostics.
 ///
 /// The frame and debug-image shapes follow what posthog-ios's own crash processor emits
 /// (`PostHogStackFrame` and `PostHogBinaryImageInfo`), because PostHog's error-tracking
@@ -21,8 +22,16 @@ import Foundation
 /// They are not identical: these frames also carry `image_uuid`, which posthog-ios frames do
 /// not, and these debug images carry no `image_size`, which posthog-ios images do.
 public enum MetricKitDiagnosticMapper {
+    /// What a diagnostic records, which decides how its event is labeled and its stack ordered.
+    public enum Kind: Sendable {
+        /// An `MXHangDiagnostic`.
+        case hang
+        /// An `MXCrashDiagnostic` that ``SystemKill/init(diagnosticJSON:)`` recognized.
+        case systemKill(SystemKill)
+    }
+
     /// The most frames one stack carries by default: a backstop that keeps the frames nearest
-    /// the hang site and drops the oldest ones.
+    /// the hang or kill site and drops the oldest ones.
     ///
     /// The default cannot trigger on a real payload. Each frame nests two JSON levels deep (an
     /// object inside its parent's `subFrames` array), and `JSONSerialization` rejects JSON nested
@@ -30,19 +39,22 @@ public enum MetricKitDiagnosticMapper {
     /// that diagnostic is dropped at parse time.
     public static let maxFrames = 256
 
-    /// Builds an ``ExceptionEvent`` from one hang diagnostic's `jsonRepresentation()`.
+    /// Builds an ``ExceptionEvent`` from one diagnostic's `jsonRepresentation()`.
     ///
-    /// The stack is the attributed thread's (the first thread when none is attributed). Its call
-    /// stack is a tree of samples, so the stack follows the most-sampled sub-frame at each level.
-    /// PostHog wants frames oldest first, with the hang site last, and the tree already runs that
-    /// way. Other threads are not sent.
+    /// The stack is the attributed thread's (the first thread when none is attributed). A hang
+    /// thread's call stack is a tree of samples, so the stack follows the most-sampled sub-frame
+    /// at each level. A killed app's is a single chain, so the stack is the full backtrace. PostHog
+    /// wants frames oldest first. A hang's tree already runs that way. A crash diagnostic's runs
+    /// from the innermost frame out to dyld's `start`, so it is reversed. Other threads are not sent.
     /// - Parameters:
+    ///   - kind: What the diagnostic records.
     ///   - json: The diagnostic's `jsonRepresentation()`.
     ///   - appBinaryName: The app's executable name. Frames in that binary are marked `in_app`.
     ///   - period: The payload's time range, which is when the diagnostic happened.
     ///   - maxFrames: The most frames the stack carries; see ``maxFrames``.
     /// - Returns: `nil` when the JSON is malformed or carries no call stack.
     public static func event(
+        kind: Kind,
         json: Data,
         appBinaryName: String? = nil,
         period: DateInterval? = nil,
@@ -65,14 +77,18 @@ public enum MetricKitDiagnosticMapper {
         guard !rawFrames.isEmpty else {
             return nil
         }
+        if case .systemKill = kind {
+            rawFrames.reverse()
+        }
         let frames = rawFrames.suffix(maxFrames).map { Frame($0) }
 
         let metaData = root["diagnosticMetaData"] as? [String: Any] ?? [:]
+        let labels = Labels(kind)
         let exception: [String: any Sendable] = [
-            "type": "AppHang",
-            // Only what identifies the failure, so one hang site groups into one issue; per-occurrence
+            "type": labels.exceptionType,
+            // Only what identifies the failure, so one site groups into one issue; per-occurrence
             // details go in `properties(metaData:period:)`.
-            "value": "App hang",
+            "value": labels.exceptionValue,
             "mechanism": ["type": "metrickit", "handled": false, "synthetic": false] as [String: any Sendable],
             "stacktrace": [
                 "type": "raw",
@@ -81,13 +97,38 @@ public enum MetricKitDiagnosticMapper {
         ]
         return ExceptionEvent(
             source: "metrickit",
-            diagnosticKind: "hang",
-            // Not `fatal`: the app may have recovered.
-            level: "error",
+            diagnosticKind: labels.diagnosticKind,
+            level: labels.level,
             exceptionList: [exception],
             debugImages: debugImages(frames),
             additionalProperties: properties(metaData: metaData, period: period)
         )
+    }
+
+    // MARK: - Labels
+
+    /// How an event names its diagnostic.
+    private struct Labels {
+        let diagnosticKind: String
+        let level: String
+        let exceptionType: String
+        let exceptionValue: String
+
+        init(_ kind: Kind) {
+            switch kind {
+            case .hang:
+                diagnosticKind = "hang"
+                // Not `fatal`: the app may have recovered.
+                level = "error"
+                exceptionType = "AppHang"
+                exceptionValue = "App hang"
+            case .systemKill(let kill):
+                diagnosticKind = "system_kill"
+                level = "fatal"
+                exceptionType = kill.exceptionType
+                exceptionValue = kill.exceptionValue
+            }
+        }
     }
 
     // MARK: - Frames
@@ -172,6 +213,9 @@ public enum MetricKitDiagnosticMapper {
         var result: [String: any Sendable] = [:]
         if let duration = metaData["hangDuration"] as? String {
             result["hang_duration"] = duration
+        }
+        if let reason = metaData["terminationReason"] as? String {
+            result["termination_reason"] = reason
         }
         if let version = metaData["appVersion"] as? String {
             result["diagnostic_app_version"] = version

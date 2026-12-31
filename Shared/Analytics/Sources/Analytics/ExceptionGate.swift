@@ -27,8 +27,8 @@ import Synchronization
 ///    bucket lives in memory and starts full at each launch.
 ///
 /// Only the handled path (`StructuredPostHogAnalytics.captureException`) consults a gate.
-/// Crashes, which PostHog's crash autocapture reports, and hangs, which MetricKit reports, never
-/// do.
+/// Crashes, which PostHog's crash autocapture reports, and hangs and kills by iOS, which MetricKit
+/// reports, never do.
 ///
 /// Time comes from an injected monotonic clock so tests can advance it by hand. Drops are
 /// counted and logged as a warning at most once every 15 minutes. The count since the last sent

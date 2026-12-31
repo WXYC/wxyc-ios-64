@@ -64,8 +64,8 @@ public enum AnalyticsBootstrap {
     }
 
     /// Configures PostHog error tracking: crash autocapture is on, so PostHog's crash handler
-    /// reports each crash as a fatal `$exception` on the next launch. It is the only crash
-    /// reporter in the apps.
+    /// reports each crash as a fatal `$exception` on the next launch. It cannot see iOS killing the
+    /// app from outside; on iOS ``MetricKitSubscriber`` reports those.
     ///
     /// The SDK marks `autoCapture` unavailable on watchOS and visionOS, where it has no crash
     /// handler, so the setting is compiled only on the other platforms (iOS, tvOS and macOS) and

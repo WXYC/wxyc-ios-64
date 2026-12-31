@@ -2,9 +2,9 @@
 //  MetricKitSubscriberTests.swift
 //  WXYC
 //
-//  Pins which MetricKit diagnostics the app forwards: hangs, which only
-//  MetricKit sees, and not crashes, which PostHog's crash handler already
-//  reports (#1167). Lives here and not in AnalyticsTests because the subscriber
+//  Pins which MetricKit diagnostics the app forwards: hangs and kills by iOS,
+//  which only MetricKit sees, and not other crashes, which PostHog's crash
+//  handler already reports (#1167). Lives here and not in AnalyticsTests because the subscriber
 //  is iOS-only and that package's suite runs on the macOS host.
 //
 //  Created by Jake Bromberg on 12/30/26.
@@ -26,6 +26,16 @@ struct MetricKitSubscriberTests {
         subscriber.didReceive([StubPayload(hangs: [StubHang()], crashes: [StubCrash()])])
 
         #expect(analytics.kinds == ["hang"])
+    }
+
+    @Test("A payload with a system kill and a crash forwards only the system kill")
+    func forwardsSystemKills() {
+        let analytics = RecordingDiagnostics()
+        let subscriber = MetricKitSubscriber(analytics: analytics)
+
+        subscriber.didReceive([StubPayload(hangs: [], crashes: [StubCrash(), StubSystemKill()])])
+
+        #expect(analytics.kinds == ["system_kill"])
     }
 
     @Test("A payload with only a crash forwards nothing")
@@ -54,6 +64,16 @@ private nonisolated final class StubHang: MXHangDiagnostic, @unchecked Sendable 
 
 private nonisolated final class StubCrash: MXCrashDiagnostic, @unchecked Sendable {
     override func jsonRepresentation() -> Data { diagnosticJSON }
+}
+
+private nonisolated final class StubSystemKill: MXCrashDiagnostic, @unchecked Sendable {
+    override func jsonRepresentation() -> Data {
+        Data("""
+        {"callStackTree": {"callStacks": [{"threadAttributed": true, "callStackRootFrames": [
+           {"binaryUUID": "AAAA", "offsetIntoBinaryTextSegment": 1, "sampleCount": 1, "binaryName": "WXYC", "address": 16}]}]},
+         "diagnosticMetaData": {"exceptionType": 10, "signal": 9, "terminationReason": "Namespace SPRINGBOARD, Code 0x8badf00d"}}
+        """.utf8)
+    }
 }
 
 /// MetricKit offers no way to build a payload, so this overrides the parts the subscriber reads.

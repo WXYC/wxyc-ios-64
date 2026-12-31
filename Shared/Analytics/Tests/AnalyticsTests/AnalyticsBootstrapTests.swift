@@ -30,7 +30,7 @@ struct AnalyticsBootstrapTests {
     #if !os(watchOS) && !os(visionOS)
     @Test("error-tracking policy turns crash autocapture on")
     func errorTrackingPolicyTurnsCrashAutocaptureOn() {
-        // PostHog's handler is the only crash reporter on iOS and tvOS. Start from `false` so the
+        // PostHog's handler is the only reporter of catchable crashes on iOS and tvOS. Start from `false` so the
         // test proves the policy sets the flag rather than relying on the SDK default. The
         // property does not exist on watchOS or visionOS.
         let config = PostHogConfig(apiKey: "test-key", host: "https://example.invalid")

@@ -66,7 +66,7 @@ public struct StructuredPostHogAnalytics: AnalyticsService, Sendable {
     }
 
     /// Sends a handled error as `$exception` if it passes the ``ExceptionGate``. `capture(_:)`
-    /// is not gated, so MetricKit hang diagnostics always go out.
+    /// is not gated, so MetricKit diagnostics always go out.
     public func captureException(_ error: any Error, properties: [String: Any]?, dedupeLabel: StaticString) {
         guard let dropped = exceptionGate.admitReportingDrops(key: Self.dedupeKey(for: error, properties: properties, label: dedupeLabel)) else {
             return
