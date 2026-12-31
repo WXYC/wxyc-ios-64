@@ -7,9 +7,11 @@
 #
 # The contract is warn-never-fail: whatever goes wrong — no posthog-cli, no API
 # key, a rejected upload — the script prints a `warning:` line and exits 0, and
-# the build continues. A build with no dSYMs (every Debug build) prints a
-# `note:` and never calls the CLI (#1206). The stub posthog-cli records its argv
-# and whether the API key reached it, never the key itself.
+# the build continues. Only an archive or a Release build uploads; any other
+# build prints a `note:` and never calls the CLI, even with a dSYM present. The
+# CLI is not called without a dSYM either (#1206): a `warning:` for an archive, a
+# `note:` for a Release build. The stub posthog-cli records its argv and whether
+# the API key reached it, never the key itself.
 #
 # HOME is always a throwaway directory so a developer's real
 # ~/.posthog-cli.env cannot decide the outcome of any case.
@@ -82,6 +84,8 @@ new_case() {
     CASE_SEARCH_DIRS=""
     CASE_KEY=""
     EXPECTED_KEY="env-key"
+    CASE_ACTION="build"
+    CASE_CONFIGURATION="Release"
     CASE_BUILD_ENV=("DWARF_DSYM_FOLDER_PATH=$DSYM_DIR" "${RELEASE_ENV[@]}")
 }
 
@@ -101,6 +105,8 @@ run_script() {
         STUB_LOG="$STUB_LOG" \
         STUB_FAIL="$STUB_FAIL" \
         EXPECTED_KEY="$EXPECTED_KEY" \
+        ACTION="$CASE_ACTION" \
+        CONFIGURATION="$CASE_CONFIGURATION" \
         "${key[@]}" "${CASE_BUILD_ENV[@]}" \
         /bin/zsh "$REAL_SCRIPT" 2>&1
 }
@@ -170,23 +176,65 @@ for setting flag in \
     expect_not_contains "an empty $setting leaves out $flag" "$(<"$STUB_LOG")" " $flag"
 done
 
+# The app target makes a dSYM in every configuration, and all but Debug carry
+# the release's bundle identifier and version. A local build must not upload
+# under a release's name. An archive (ACTION=install) uploads whatever its
+# configuration.
+for action configuration uploads in \
+    build Debug no \
+    build "Debug TestFlight" no \
+    build TestFlight no \
+    build "Release (Active Arch)" no \
+    build "" no \
+    "" "" no \
+    build Release yes \
+    install Release yes \
+    install TestFlight yes; do
+    new_case "gate-$action-$configuration"
+    make_stub
+    CASE_KEY="env-key"
+    CASE_ACTION="$action"
+    CASE_CONFIGURATION="$configuration"
+    OUT=$(run_script); RC=$?
+    label="ACTION='$action' CONFIGURATION='$configuration'"
+    expect_exit "$label exits 0" "$RC" "0" "$OUT"
+    if [[ "$uploads" == yes ]]; then
+        expect_contains "$label uploads" "$(<"$STUB_LOG")" "argv: dsym upload"
+    else
+        expect_eq "$label calls nothing" "$(<"$STUB_LOG")" ""
+        expect_contains "$label prints a skip note" "$OUT" "note: not an archive or a Release build"
+        expect_not_contains "$label does not warn" "$OUT" "warning:"
+    fi
+done
+
+new_case "gate-without-cli-or-key"
+CASE_CONFIGURATION="Debug"
+OUT=$(run_script); RC=$?
+expect_exit "a Debug build with no posthog-cli exits 0" "$RC" "0" "$OUT"
+expect_not_contains "a Debug build with no posthog-cli does not warn" "$OUT" "warning:"
+
 # posthog-cli exits 0 when it finds nothing to upload, so without the guard
-# these cases would report an upload that never happened.
+# these cases would report an upload that never happened. An archive is meant to
+# have dSYMs, so there it is a warning.
 mkdir -p "$FIXTURE/no-dsyms"
 for name folder in \
     unset "" \
     empty "DWARF_DSYM_FOLDER_PATH=" \
     no-bundles "DWARF_DSYM_FOLDER_PATH=$FIXTURE/no-dsyms" \
     missing "DWARF_DSYM_FOLDER_PATH=$FIXTURE/no-such-folder"; do
-    new_case "dsyms-$name"
-    make_stub
-    CASE_KEY="env-key"
-    CASE_BUILD_ENV=(${folder:+"$folder"} "${RELEASE_ENV[@]}")
-    OUT=$(run_script); RC=$?
-    expect_exit "a dSYM folder that is $name exits 0" "$RC" "0" "$OUT"
-    expect_contains "a dSYM folder that is $name prints a skip note" "$OUT" "skipping PostHog debug symbol upload"
-    expect_not_contains "a dSYM folder that is $name is not a warning" "$OUT" "warning:"
-    expect_eq "a dSYM folder that is $name calls nothing" "$(<"$STUB_LOG")" ""
+    for action prefix in build note: install warning:; do
+        new_case "dsyms-$name-$action"
+        make_stub
+        CASE_KEY="env-key"
+        CASE_ACTION="$action"
+        CASE_BUILD_ENV=(${folder:+"$folder"} "${RELEASE_ENV[@]}")
+        OUT=$(run_script); RC=$?
+        label="ACTION=$action with a dSYM folder that is $name"
+        expect_exit "$label exits 0" "$RC" "0" "$OUT"
+        expect_contains "$label prints a $prefix line" "$(print -r -- "$OUT" | grep "^$prefix")" "skipping PostHog debug symbol upload"
+        expect_eq "$label prints nothing else" "$(print -r -- "$OUT" | grep -c .)" "1"
+        expect_eq "$label calls nothing" "$(<"$STUB_LOG")" ""
+    done
 done
 
 new_case "upload-fails"

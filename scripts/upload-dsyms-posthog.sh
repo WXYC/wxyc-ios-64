@@ -4,16 +4,17 @@
 #
 # Uploads the dSYMs this build produced to PostHog (project 134292, WXYC iOS),
 # which symbolicates exception stacks server-side. Run by the "Upload Debug
-# Symbols to PostHog" build phase on the WXYC target, on every build.
+# Symbols to PostHog" build phase on the WXYC target, on every build. Only an
+# archive or a Release build uploads; any other build prints a `note:`.
 #
-# Warn, never fail: a missed upload is a `warning:` on every build, archives
-# included, and the build continues. Every failure path below exits 0. This is
-# the only upload, so a release whose archive log carries that warning reports
-# crashes without function names until its dSYMs are uploaded by hand.
-#
-# A build with no dSYMs, which is every Debug build, prints a `note:` instead.
+# Warn, never fail: a missed upload is a `warning:`, archives included, and the
+# build continues. Every failure path below exits 0. This is the only upload, so
+# a release that missed it reports crashes without function names until its dSYMs
+# are uploaded by hand. build_and_upload.sh does not print this phase's output.
 #
 # Environment:
+#   ACTION, CONFIGURATION    supplied by Xcode; decide whether this build uploads.
+#                            ACTION is `install` for an archive
 #   DWARF_DSYM_FOLDER_PATH   supplied by Xcode; the folder holding this build's dSYMs
 #   DWARF_DSYM_FILE_NAME, PRODUCT_BUNDLE_IDENTIFIER, MARKETING_VERSION,
 #   CURRENT_PROJECT_VERSION  supplied by Xcode; name the release (see below)
@@ -25,6 +26,14 @@
 # Tested by scripts/tests/test-upload-dsyms-posthog.sh.
 
 set -uo pipefail
+
+# The WXYC target makes a dSYM in every configuration, and all but Debug use the
+# release's bundle identifier and version, so without this check a local run or
+# test build would upload to the production project under a release's name.
+if [[ "${ACTION:-}" != install && "${CONFIGURATION:-}" != Release ]]; then
+    echo "note: not an archive or a Release build; skipping PostHog debug symbol upload"
+    exit 0
+fi
 
 if [ -z "${POSTHOG_CLI_API_KEY:-}" ] && [ -r ~/.posthog-cli.env ]; then set -a; . ~/.posthog-cli.env; set +a; fi
 
@@ -77,7 +86,10 @@ else
 fi
 
 if [[ -n "$missing_dsyms" ]]; then
-    echo "note: ${missing_dsyms}; skipping PostHog debug symbol upload"
+    # An archive is meant to have dSYMs, so there their absence is a problem.
+    severity="note"
+    [[ "${ACTION:-}" == install ]] && severity="warning"
+    echo "${severity}: ${missing_dsyms}; skipping PostHog debug symbol upload"
     exit 0
 fi
 
@@ -87,6 +99,12 @@ fi
 # these build settings. Without the flags posthog-cli would read the dSYM's own
 # Info.plist, whose bundle identifier is not the app's. A setting with no value
 # leaves its flag out.
+#
+# The build number often will not match a shipped app. build_and_upload.sh exports
+# with manageAppVersionAndBuildNumber, so the app can be renumbered after this
+# phase has uploaded. That breaks only the link from an event to this release.
+# Function names still resolve, because PostHog finds a dSYM by the binary's UUID
+# and the export does not relink the binary.
 release_flags=()
 [[ -n "${DWARF_DSYM_FILE_NAME:-}" ]] && release_flags+=(--main-dsym "$DWARF_DSYM_FILE_NAME")
 [[ -n "${PRODUCT_BUNDLE_IDENTIFIER:-}" ]] && release_flags+=(--release-name "$PRODUCT_BUNDLE_IDENTIFIER")
