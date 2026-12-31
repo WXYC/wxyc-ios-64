@@ -22,11 +22,7 @@ The schema is defined once in [`ErrorEvent`](Sources/Analytics/Events/ErrorEvent
 
 ### Reporter paths
 
-Both concrete `ErrorReporter`s route through `ErrorEvent`, so their property keys are identical:
-
-- **iOS** — `CompositeErrorReporter` (local log + PostHog `ErrorEvent` + PostHog `$exception`, through the gate below). Wired in `WXYCApp.init()`.
-- **watchOS** — `PostHogErrorReporter` (local log + PostHog `ErrorEvent`; no `$exception`). Wired in `WatchXYC.init()`.
-- **tvOS** — `PostHogErrorReporter`, as on watchOS. Wired in `WXYCTVApp.init()`.
+Every app installs the same reporter, `PostHogErrorReporter`: local log + PostHog `ErrorEvent` + PostHog `$exception`, the last through the gate below. It is wired in `AppBootstrap.setUpErrorReporting()` on iOS, `WatchXYC.init()` on watchOS and `WXYCTVApp.init()` on tvOS. Before #1292, watchOS and tvOS sent only the `ErrorEvent`, so their older builds have no handled `$exception` events.
 
 `ErrorReporting.shared` defaults to a no-op, so an entry point that does not install a reporter discards every error the shared packages report. A new platform target has to wire one.
 
