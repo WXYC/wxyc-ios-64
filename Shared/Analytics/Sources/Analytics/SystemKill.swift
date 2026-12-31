@@ -37,7 +37,9 @@ public enum SystemKill: UInt64, CaseIterable, Sendable {
     ///
     /// - Returns: `nil` unless the diagnostic is an `EXC_CRASH` ended by `SIGKILL` whose
     ///   termination reason carries one of these codes. PostHog's crash handler can already report
-    ///   the other signals and exception types, so accepting them would file one crash twice.
+    ///   most other signals and exception types, so accepting them would file one crash twice. The
+    ///   exception is `EXC_RESOURCE` (a kill for using too much CPU, for example): that handler does
+    ///   not monitor it, and it is left out here too, so nothing reports it.
     public init?(diagnosticJSON json: Data) {
         guard let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
               let metaData = root["diagnosticMetaData"] as? [String: Any],
