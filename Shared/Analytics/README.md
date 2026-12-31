@@ -44,7 +44,7 @@ PostHog's own crash handler is the only crash reporter. `AnalyticsBootstrap.appl
 
 The limits come from the SDK. The PostHog project's own exception-autocapture setting has to be on as well: the SDK reads it from the remote config, so turning it off turns off crash reporting in builds that have already shipped. The handler does not run while a debugger is attached. An app the system ends for hanging is not reported.
 
-Two parts depend on which SDK version the archive resolved, because the app's requirement is only a floor: a crash on the first launch after a fresh install needs 3.68.1, and kills for memory (iOS 27, built with Xcode 27) need 3.85.0.
+The minimum posthog-ios version is 3.85.0 for two reasons: a crash on the first launch after a fresh install is reported only from 3.68.1, and a kill for memory (iOS 27, built with Xcode 27) only from 3.85.0. The app target's `Package.resolved` is not tracked, so without the floor a release could miss either.
 
 ## MetricKit diagnostics
 
