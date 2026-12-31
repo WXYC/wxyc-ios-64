@@ -66,6 +66,7 @@ make_stub() {
     echo "argv: $*"
     echo "POSTHOG_CLI_PROJECT_ID=${POSTHOG_CLI_PROJECT_ID:-}"
     echo "RUST_LOG=${RUST_LOG:-}"
+    echo "NO_COLOR=${NO_COLOR:-}"
     if [ -z "${POSTHOG_CLI_API_KEY:-}" ]; then
         echo "key: absent"
     elif [ "${POSTHOG_CLI_API_KEY}" = "${EXPECTED_KEY:-}" ]; then
@@ -313,6 +314,7 @@ CASE_KEY="env-key"
 CASE_BUILD_ENV+=("RUST_LOG=warn")
 OUT=$(run_script); RC=$?
 expect_contains "posthog-cli logs at info whatever RUST_LOG says" "$(<"$STUB_LOG")" "RUST_LOG=info"
+expect_contains "posthog-cli logs without color codes" "$(<"$STUB_LOG")" "NO_COLOR=1"
 
 # An archive is what reaches users, so there each of these stops the build. The
 # one line must carry the reason and the way out, because it is all Xcode's issue
