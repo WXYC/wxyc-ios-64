@@ -16,7 +16,7 @@ import Logger
 
 enum AppBootstrap {
     /// Starts PostHog, which also installs its crash handler, and on iOS subscribes to
-    /// MetricKit's hang diagnostics.
+    /// MetricKit's reports of hangs and of iOS killing the app.
     static func setUpAnalytics() {
         AnalyticsBootstrap.start(
             apiKey: AppConfiguration.defaults.posthogApiKey,
