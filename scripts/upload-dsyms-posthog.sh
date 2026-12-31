@@ -7,14 +7,22 @@
 # Symbols to PostHog" build phase on the WXYC target, on every build. Only an
 # archive or a Release build uploads; any other build prints a `note:`.
 #
-# Warn, never fail: a missed upload is a `warning:`, archives included, and the
-# build continues. Every failure path below exits 0. This is the only upload, so
-# a release that missed it reports crashes without function names until its dSYMs
-# are uploaded by hand. build_and_upload.sh does not print this phase's output.
+# This is the only upload, and a release without its symbols reports crashes
+# without function names. So a missed upload (no dSYM, no posthog-cli, no key, a
+# rejected upload) stops an archive with an `error:`. A Release build that is not
+# an archive reaches nobody, so there it is a `warning:`, or a `note:` when there
+# is no dSYM, and the build continues.
+#
+# To archive anyway, say during a PostHog outage, create .posthog-dsym-optional
+# in the repo root. It turns the error into a warning that names the file. It is
+# a file because an archive started from Xcode.app inherits no shell variables,
+# and it is gitignored because a committed copy would turn the check off for
+# everyone. Delete it afterwards.
 #
 # Environment:
 #   ACTION, CONFIGURATION    supplied by Xcode; decide whether this build uploads.
 #                            ACTION is `install` for an archive
+#   SRCROOT                  supplied by Xcode; the repo root
 #   DWARF_DSYM_FOLDER_PATH   supplied by Xcode; the folder holding this build's dSYMs
 #   DWARF_DSYM_FILE_NAME, PRODUCT_BUNDLE_IDENTIFIER, MARKETING_VERSION,
 #   CURRENT_PROJECT_VERSION  supplied by Xcode; name the release (see below)
@@ -34,6 +42,24 @@ if [[ "${ACTION:-}" != install && "${CONFIGURATION:-}" != Release ]]; then
     echo "note: not an archive or a Release build; skipping PostHog debug symbol upload"
     exit 0
 fi
+
+readonly OPT_OUT_MARKER="${SRCROOT:-${0:A:h:h}}/.posthog-dsym-optional"
+
+# Ends the script for a missed upload: exit 1 for an archive, 0 otherwise.
+# $1 is the reason; $2 is the prefix a build that continues prints it with. It
+# stays on one line because that is all Xcode's issue navigator shows.
+missed_upload() {
+    if [[ "${ACTION:-}" != install ]]; then
+        echo "$2: $1"
+        exit 0
+    fi
+    if [[ -f "$OPT_OUT_MARKER" ]]; then
+        echo "warning: $1. The archive continues because ${OPT_OUT_MARKER} exists; delete it to restore the check"
+        exit 0
+    fi
+    echo "error: $1. This archive would report crashes without function names. To archive anyway, create ${OPT_OUT_MARKER}"
+    exit 1
+}
 
 if [ -z "${POSTHOG_CLI_API_KEY:-}" ] && [ -r ~/.posthog-cli.env ]; then set -a; . ~/.posthog-cli.env; set +a; fi
 
@@ -61,13 +87,11 @@ resolve_posthog_cli() {
 }
 
 if ! posthog_cli=$(resolve_posthog_cli); then
-    echo "warning: posthog-cli not found; install with: brew install posthog/tap/posthog-cli"
-    exit 0
+    missed_upload "posthog-cli not found; install with: brew install posthog/tap/posthog-cli" warning
 fi
 
 if [[ -z "${POSTHOG_CLI_API_KEY:-}" ]]; then
-    echo "warning: no POSTHOG_CLI_API_KEY; put POSTHOG_CLI_API_KEY=... in ~/.posthog-cli.env, skipping PostHog debug symbol upload"
-    exit 0
+    missed_upload "no POSTHOG_CLI_API_KEY; put POSTHOG_CLI_API_KEY=... in ~/.posthog-cli.env" warning
 fi
 
 # posthog-cli exits 0 when it finds nothing to upload, so check for dSYMs first:
@@ -86,11 +110,7 @@ else
 fi
 
 if [[ -n "$missing_dsyms" ]]; then
-    # An archive is meant to have dSYMs, so there their absence is a problem.
-    severity="note"
-    [[ "${ACTION:-}" == install ]] && severity="warning"
-    echo "${severity}: ${missing_dsyms}; skipping PostHog debug symbol upload"
-    exit 0
+    missed_upload "${missing_dsyms}; no PostHog debug symbol upload" note
 fi
 
 # The release must be the one PostHog's iOS SDK stamps on every event: the
@@ -111,15 +131,14 @@ release_flags=()
 [[ -n "${MARKETING_VERSION:-}" ]] && release_flags+=(--release-version "$MARKETING_VERSION")
 [[ -n "${CURRENT_PROJECT_VERSION:-}" ]] && release_flags+=(--build "$CURRENT_PROJECT_VERSION")
 
-# stderr is captured so the failure rides on the one `warning:` line Xcode shows.
+# stderr is captured so the failure rides on the one line Xcode shows.
 {
     upload_error=$("$posthog_cli" dsym upload --directory "$dsym_folder" --include-source "${release_flags[@]}" 2>&1 >&3 3>&-)
     upload_status=$?
 } 3>&1
 
 if (( upload_status != 0 )); then
-    echo "warning: posthog-cli dsym upload failed - ${upload_error//$'\n'/ }"
-    exit 0
+    missed_upload "posthog-cli dsym upload failed - ${upload_error//$'\n'/ }" warning
 fi
 
 echo "note: uploaded debug symbols to PostHog (project ${POSTHOG_CLI_PROJECT_ID})"

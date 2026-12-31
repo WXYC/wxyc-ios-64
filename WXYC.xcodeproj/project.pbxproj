@@ -875,7 +875,7 @@
 			shellScript = (
 				"# The logic lives in scripts/upload-dsyms-posthog.sh so it can be",
 				"# regression-tested (scripts/tests/test-upload-dsyms-posthog.sh).",
-				"# It warns and exits 0 on every failure; see the script's header.",
+				"# A missed upload fails an archive and only warns otherwise; see its header.",
 				"#",
 				"# alwaysOutOfDate is what makes the phase run every build; the one",
 				"# input above is the ordering dependency on dsymutil, not a staleness",

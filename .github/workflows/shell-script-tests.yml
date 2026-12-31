@@ -16,10 +16,10 @@ name: Shell Script Tests
 # Path-filtered to the directories these scripts (and their tests) actually
 # live in, so an unrelated PR (docs, Swift-only) doesn't spend a macOS
 # runner-minute on a check that could not have caught anything. The triggers are
-# .github/scripts/**, scripts/**, ci_scripts/**, Shared/Analytics/Package.swift,
-# the three radio apps' Info.plists, this file, and
-# WXYC.xcodeproj/project.pbxproj. A macOS job is billed at a 10x multiplier and
-# rounded up to a whole minute, so "runs in two seconds" still costs ~10
+# .github/scripts/**, scripts/**, ci_scripts/**, build_and_upload.sh,
+# Shared/Analytics/Package.swift, the three radio apps' Info.plists, this file,
+# and WXYC.xcodeproj/project.pbxproj. A macOS job is billed at a 10x multiplier
+# and rounded up to a whole minute, so "runs in two seconds" still costs ~10
 # billable minutes per run on this private repo.
 #
 # project.pbxproj is in the filter only so a change to its posthog-ios
@@ -43,6 +43,7 @@ on:
       - ".github/scripts/**"
       - "scripts/**"
       - "ci_scripts/**"
+      - "build_and_upload.sh"
       - "Shared/Analytics/Package.swift"
       - "WXYC/iOS/Assets/Info.plist"
       - "WXYC/WatchXYC/WatchXYC-Info.plist"
@@ -56,6 +57,7 @@ on:
       - ".github/scripts/**"
       - "scripts/**"
       - "ci_scripts/**"
+      - "build_and_upload.sh"
       - "Shared/Analytics/Package.swift"
       - "WXYC/iOS/Assets/Info.plist"
       - "WXYC/WatchXYC/WatchXYC-Info.plist"
@@ -126,6 +128,9 @@ jobs:
 
       - name: PostHog dSYM upload regression suite
         run: zsh scripts/tests/test-upload-dsyms-posthog.sh
+
+      - name: build_and_upload.sh failed-archive regression suite
+        run: zsh scripts/tests/test-build-and-upload.sh
 
       - name: Simulator-resolution regression suite
         run: zsh scripts/tests/test-simulator-resolution.sh
