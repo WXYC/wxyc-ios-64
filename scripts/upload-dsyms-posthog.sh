@@ -137,9 +137,11 @@ release_flags=()
 
 # posthog-cli logs to stderr, which is captured so that a failure rides on the one
 # line Xcode shows. RUST_LOG is set because the checks below read that log, and an
-# inherited value could hide lines from it.
+# inherited value could hide lines from it. PATH gains the CLI's own folder because
+# an npm install of it is a Node script, and `node` is beside it; last, so nothing
+# there replaces a system tool the CLI runs.
 {
-    upload_log=$(RUST_LOG=info "$posthog_cli" dsym upload --directory "$dsym_folder" --include-source "${release_flags[@]}" 2>&1 >&3 3>&-)
+    upload_log=$(PATH="${PATH}:${posthog_cli:h}" RUST_LOG=info "$posthog_cli" dsym upload --directory "$dsym_folder" --include-source "${release_flags[@]}" 2>&1 >&3 3>&-)
     upload_status=$?
 } 3>&1
 

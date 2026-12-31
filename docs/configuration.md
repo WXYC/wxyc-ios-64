@@ -44,7 +44,7 @@ The app's dSYM is checked by name (`DWARF_DSYM_FILE_NAME`), because the same fol
 
 To archive anyway, say during a PostHog outage, create `.posthog-dsym-optional` in the repo root (`touch .posthog-dsym-optional`). The error becomes a warning that names the file. It is gitignored; delete it afterwards, and upload the dSYMs by hand from the `.xcarchive`. It is a file and not a variable because an archive started from Xcode.app inherits no shell variables.
 
-- Install: `brew install posthog/tap/posthog-cli`. The script also looks in `/opt/homebrew/bin` and `/usr/local/bin` (override with `POSTHOG_CLI_SEARCH_DIRS`), because a build phase under Xcode.app does not get Homebrew on its `PATH`.
+- Install: `brew install posthog/tap/posthog-cli`. The script also looks in `/opt/homebrew/bin` and `/usr/local/bin` (override with `POSTHOG_CLI_SEARCH_DIRS`), because a build phase under Xcode.app does not get Homebrew on its `PATH`. It adds the CLI's own folder to `PATH` for the upload, because an npm install of `posthog-cli` is a Node script that needs the `node` beside it.
 - Credentials: put `POSTHOG_CLI_API_KEY=<personal API key>` in `~/.posthog-cli.env`. The script sources that file only when `POSTHOG_CLI_API_KEY` is unset, so an exported key wins, and a file is the one channel that reaches an archive started from Xcode.app. The key is never echoed.
 
 ## Code Signing
