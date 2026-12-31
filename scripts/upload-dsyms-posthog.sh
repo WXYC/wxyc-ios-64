@@ -8,10 +8,10 @@
 # archive or a Release build uploads; any other build prints a `note:`.
 #
 # This is the only upload, and a release without its symbols reports crashes
-# without function names. So a missed upload (no dSYM, no posthog-cli, no key, a
-# rejected upload) stops an archive with an `error:`. A Release build that is not
-# an archive reaches nobody, so there it is a `warning:`, or a `note:` when there
-# is no dSYM, and the build continues.
+# without function names. So a missed upload (no dSYM for the app, no posthog-cli,
+# no key, an upload that was rejected or left a dSYM out) stops an archive with an
+# `error:`. A Release build that is not an archive reaches nobody, so there it is
+# a `warning:`, or a `note:` when there is no dSYM, and the build continues.
 #
 # To archive anyway, say during a PostHog outage, create .posthog-dsym-optional
 # in the repo root. It turns the error into a warning that names the file. It is
@@ -25,7 +25,8 @@
 #   SRCROOT                  supplied by Xcode; the repo root
 #   DWARF_DSYM_FOLDER_PATH   supplied by Xcode; the folder holding this build's dSYMs
 #   DWARF_DSYM_FILE_NAME, PRODUCT_BUNDLE_IDENTIFIER, MARKETING_VERSION,
-#   CURRENT_PROJECT_VERSION  supplied by Xcode; name the release (see below)
+#   CURRENT_PROJECT_VERSION  supplied by Xcode; name the release (see below).
+#                            DWARF_DSYM_FILE_NAME is also the dSYM that must exist
 #   POSTHOG_CLI_API_KEY      optional; read from ~/.posthog-cli.env when unset,
 #                            because Xcode.app does not inherit a shell's environment
 #   POSTHOG_CLI_SEARCH_DIRS  optional, colon-separated; prefixes to check for
@@ -94,8 +95,9 @@ if [[ -z "${POSTHOG_CLI_API_KEY:-}" ]]; then
     missed_upload "no POSTHOG_CLI_API_KEY; put POSTHOG_CLI_API_KEY=... in ~/.posthog-cli.env" warning
 fi
 
-# posthog-cli exits 0 when it finds nothing to upload, so check for dSYMs first:
-# otherwise the closing note would report an upload that never happened.
+# Check for dSYMs before calling posthog-cli, which exits 0 when it finds none and
+# would upload whatever else it finds without the app's. The folder also holds the
+# extensions' dSYMs, so the app's is checked by name.
 dsym_folder="${DWARF_DSYM_FOLDER_PATH:-}"
 missing_dsyms=""
 if [[ -z "$dsym_folder" ]]; then
@@ -106,6 +108,8 @@ else
     dsym_bundles=("$dsym_folder"/*.dSYM(N))
     if (( ${#dsym_bundles} == 0 )); then
         missing_dsyms="no .dSYM bundles in ${dsym_folder}"
+    elif [[ -n "${DWARF_DSYM_FILE_NAME:-}" && ! -d "$dsym_folder/$DWARF_DSYM_FILE_NAME" ]]; then
+        missing_dsyms="no ${DWARF_DSYM_FILE_NAME} in ${dsym_folder}"
     fi
 fi
 
@@ -131,14 +135,33 @@ release_flags=()
 [[ -n "${MARKETING_VERSION:-}" ]] && release_flags+=(--release-version "$MARKETING_VERSION")
 [[ -n "${CURRENT_PROJECT_VERSION:-}" ]] && release_flags+=(--build "$CURRENT_PROJECT_VERSION")
 
-# stderr is captured so the failure rides on the one line Xcode shows.
+# posthog-cli logs to stderr, which is captured so that a failure rides on the one
+# line Xcode shows. RUST_LOG is set because the checks below read that log, and an
+# inherited value could hide lines from it.
 {
-    upload_error=$("$posthog_cli" dsym upload --directory "$dsym_folder" --include-source "${release_flags[@]}" 2>&1 >&3 3>&-)
+    upload_log=$(RUST_LOG=info "$posthog_cli" dsym upload --directory "$dsym_folder" --include-source "${release_flags[@]}" 2>&1 >&3 3>&-)
     upload_status=$?
 } 3>&1
 
+upload_log_lines=("${(@f)upload_log}")
+upload_log_lines=(${upload_log_lines:#})
+
 if (( upload_status != 0 )); then
-    missed_upload "posthog-cli dsym upload failed - ${upload_error//$'\n'/ }" warning
+    missed_upload "posthog-cli dsym upload failed - ${(j: :)upload_log_lines}" warning
+fi
+
+# Exit 0 is no proof of an upload: posthog-cli skips a dSYM it cannot read, or one
+# over its size limit, and carries on. So the log must report a finished upload
+# and no skipped dSYM. Symbols PostHog already has still end in "dSYM upload
+# complete". These texts are the same in posthog-cli 0.7.7, 0.15.1, 0.18.12 and
+# 0.20.2. If the closing line is ever reworded, archives stop here instead of
+# passing without symbols.
+skipped_dsyms=(${(M)upload_log_lines:#*(Failed to process dSYM|Skipping symbol set)*})
+if (( ${#skipped_dsyms} > 0 )); then
+    missed_upload "posthog-cli left out a dSYM - ${(j: :)skipped_dsyms}" warning
+fi
+if [[ "$upload_log" != *"dSYM upload complete"* ]]; then
+    missed_upload "posthog-cli did not report \"dSYM upload complete\" - ${(j: :)upload_log_lines}" warning
 fi
 
 echo "note: uploaded debug symbols to PostHog (project ${POSTHOG_CLI_PROJECT_ID})"
