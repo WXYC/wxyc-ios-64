@@ -30,7 +30,7 @@ files=$(git diff --name-only "$base" "$head")
 # Everything in the workflow's filter except the pbxproj. Keep in sync with
 # pull_request.paths and push.paths in .github/workflows/shell-script-tests.yml;
 # scripts/tests/test-shell-script-tests-gate.sh fails when they drift.
-if printf '%s\n' "$files" | grep -Eq '^(\.github/scripts/|scripts/|ci_scripts/|Shared/Analytics/Package\.swift$|WXYC/iOS/Assets/Info\.plist$|WXYC/WatchXYC/WatchXYC-Info\.plist$|WXYC/WXYC TV/WXYC-TV-Info\.plist$|\.github/workflows/shell-script-tests\.yml$)'; then
+if printf '%s\n' "$files" | grep -Eq '^(\.github/scripts/|scripts/|ci_scripts/|build_and_upload\.sh$|Shared/Analytics/Package\.swift$|WXYC/iOS/Assets/Info\.plist$|WXYC/WatchXYC/WatchXYC-Info\.plist$|WXYC/WXYC TV/WXYC-TV-Info\.plist$|\.github/workflows/shell-script-tests\.yml$)'; then
     echo true
     exit 0
 fi

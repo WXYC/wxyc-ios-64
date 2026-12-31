@@ -5,16 +5,17 @@
 # Black-box regression test for scripts/upload-dsyms-posthog.sh — the script
 # the "Upload Debug Symbols to PostHog" build phase runs (#1165).
 #
-# The contract is warn-never-fail: whatever goes wrong — no posthog-cli, no API
-# key, a rejected upload — the script prints a `warning:` line and exits 0, and
-# the build continues. Only an archive or a Release build uploads; any other
-# build prints a `note:` and never calls the CLI, even with a dSYM present. The
-# CLI is not called without a dSYM either (#1206): a `warning:` for an archive, a
-# `note:` for a Release build. The stub posthog-cli records its argv and whether
+# Only an archive or a Release build uploads; any other build prints a `note:`
+# and never calls the CLI, even with a dSYM present. When something goes wrong
+# (no posthog-cli, no API key, a rejected upload, no dSYM) an archive prints an
+# `error:` and exits 1, unless .posthog-dsym-optional is in the repo root. A
+# Release build prints a `warning:`, or a `note:` when there is no dSYM (#1206),
+# and exits 0. The stub posthog-cli records its argv and whether
 # the API key reached it, never the key itself.
 #
 # HOME is always a throwaway directory so a developer's real
-# ~/.posthog-cli.env cannot decide the outcome of any case.
+# ~/.posthog-cli.env cannot decide the outcome of any case. SRCROOT is one too,
+# for the same reason and .posthog-dsym-optional.
 #
 # Run directly:
 #   zsh scripts/tests/test-upload-dsyms-posthog.sh
@@ -77,7 +78,8 @@ new_case() {
     local name="$1"
     CASE_HOME="$FIXTURE/$name/home"
     CASE_BIN="$FIXTURE/$name/bin"
-    mkdir -p "$CASE_HOME" "$CASE_BIN"
+    CASE_ROOT="$FIXTURE/$name/root"
+    mkdir -p "$CASE_HOME" "$CASE_BIN" "$CASE_ROOT"
     STUB_LOG="$FIXTURE/$name/stub.log"
     : > "$STUB_LOG"
     STUB_FAIL=""
@@ -101,6 +103,7 @@ run_script() {
     env -i \
         PATH="$CASE_BIN:/usr/bin:/bin:/usr/sbin:/sbin" \
         HOME="$CASE_HOME" \
+        SRCROOT="$CASE_ROOT" \
         POSTHOG_CLI_SEARCH_DIRS="$CASE_SEARCH_DIRS" \
         STUB_LOG="$STUB_LOG" \
         STUB_FAIL="$STUB_FAIL" \
@@ -214,15 +217,14 @@ expect_exit "a Debug build with no posthog-cli exits 0" "$RC" "0" "$OUT"
 expect_not_contains "a Debug build with no posthog-cli does not warn" "$OUT" "warning:"
 
 # posthog-cli exits 0 when it finds nothing to upload, so without the guard
-# these cases would report an upload that never happened. An archive is meant to
-# have dSYMs, so there it is a warning.
+# these cases would report an upload that never happened.
 mkdir -p "$FIXTURE/no-dsyms"
 for name folder in \
     unset "" \
     empty "DWARF_DSYM_FOLDER_PATH=" \
     no-bundles "DWARF_DSYM_FOLDER_PATH=$FIXTURE/no-dsyms" \
     missing "DWARF_DSYM_FOLDER_PATH=$FIXTURE/no-such-folder"; do
-    for action prefix in build note: install warning:; do
+    for action prefix code in build note: 0 install error: 1; do
         new_case "dsyms-$name-$action"
         make_stub
         CASE_KEY="env-key"
@@ -230,8 +232,8 @@ for name folder in \
         CASE_BUILD_ENV=(${folder:+"$folder"} "${RELEASE_ENV[@]}")
         OUT=$(run_script); RC=$?
         label="ACTION=$action with a dSYM folder that is $name"
-        expect_exit "$label exits 0" "$RC" "0" "$OUT"
-        expect_contains "$label prints a $prefix line" "$(print -r -- "$OUT" | grep "^$prefix")" "skipping PostHog debug symbol upload"
+        expect_exit "$label exits $code" "$RC" "$code" "$OUT"
+        expect_contains "$label prints a $prefix line" "$(print -r -- "$OUT" | grep "^$prefix")" "no PostHog debug symbol upload"
         expect_eq "$label prints nothing else" "$(print -r -- "$OUT" | grep -c .)" "1"
         expect_eq "$label calls nothing" "$(<"$STUB_LOG")" ""
     done
@@ -244,5 +246,38 @@ STUB_FAIL=1
 OUT=$(run_script); RC=$?
 expect_exit "a rejected upload exits 0" "$RC" "0" "$OUT"
 expect_contains "the warning line carries the CLI's stderr" "$(print -r -- "$OUT" | grep '^warning:')" "upload rejected"
+
+# An archive is what reaches users, so there each of these stops the build. The
+# one line must carry the reason and the way out, because it is all Xcode's issue
+# navigator shows. With the marker file in the repo root the same archive passes,
+# and says why.
+for problem reason in \
+    no-cli "posthog-cli not found" \
+    no-key "POSTHOG_CLI_API_KEY" \
+    rejected "upload rejected" \
+    no-dsym "no .dSYM bundles"; do
+    for marker prefix code in absent error: 1 present warning: 0; do
+        new_case "archive-$problem-$marker"
+        CASE_ACTION="install"
+        CASE_KEY="env-key"
+        [[ "$problem" == no-cli ]] || make_stub
+        [[ "$problem" == no-key ]] && CASE_KEY=""
+        [[ "$problem" == rejected ]] && STUB_FAIL=1
+        [[ "$problem" == no-dsym ]] && CASE_BUILD_ENV=("DWARF_DSYM_FOLDER_PATH=$FIXTURE/no-dsyms" "${RELEASE_ENV[@]}")
+        [[ "$marker" == present ]] && touch "$CASE_ROOT/.posthog-dsym-optional"
+        OUT=$(run_script); RC=$?
+        label="an archive ($problem, marker $marker)"
+        line="$(print -r -- "$OUT" | grep "^$prefix")"
+        expect_exit "$label exits $code" "$RC" "$code" "$OUT"
+        expect_contains "$label prints its reason on a $prefix line" "$line" "$reason"
+        expect_contains "$label names the marker file" "$line" ".posthog-dsym-optional"
+    done
+done
+
+new_case "release-build-with-marker"
+touch "$CASE_ROOT/.posthog-dsym-optional"
+OUT=$(run_script); RC=$?
+expect_exit "a Release build exits 0 with or without the marker" "$RC" "0" "$OUT"
+expect_not_contains "a Release build does not credit the marker" "$OUT" ".posthog-dsym-optional"
 
 summarize

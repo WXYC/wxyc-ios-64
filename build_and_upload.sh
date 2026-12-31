@@ -139,14 +139,17 @@ build_archive() {
                 echo -ne "\r${YELLOW}→ ${line:0:70}...${NC}                    "
             elif [[ "$line" == *"error:"* ]]; then
                 echo -e "\n${RED}$line${NC}"
-            elif [[ "$line" == *"warning:"* ]]; then
-                : # Suppress warnings for cleaner output
+            elif [[ "$line" == "warning:"* ]]; then
+                # From a build phase, such as the dSYM upload. A compiler warning
+                # starts with its file's path and stays hidden.
+                echo -e "\n${YELLOW}$line${NC}"
             fi
         done
+    local xcodebuild_status=${pipestatus[1]}
     
     echo ""  # New line after progress
     
-    if [[ -d "$archive_path" ]]; then
+    if (( xcodebuild_status == 0 )) && [[ -d "$archive_path" ]]; then
         print_success "Archive created successfully"
         return 0
     else

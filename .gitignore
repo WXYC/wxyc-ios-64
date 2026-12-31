@@ -55,6 +55,10 @@ AudioStreaming/
 WXYC/Shared/Party Horn/assets/
 worklog/
 
+# Local opt-out for the dSYM upload check on archives (scripts/upload-dsyms-posthog.sh).
+# Never commit it: a committed copy would turn the check off for everyone.
+.posthog-dsym-optional
+
 # Sentry CLI config. The app no longer uses Sentry, but a checkout may still
 # hold this file, and it contains an auth token.
 .sentryclirc

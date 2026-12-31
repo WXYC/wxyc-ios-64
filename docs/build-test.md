@@ -97,14 +97,15 @@ Skip a single push with `git push --no-verify`, or globally with `git config wxy
 
 ### Testing the build scripts themselves
 
-`.github/scripts/affected-tests.sh` decides which tests run for every change in this repo, so a regression in it does not fail loudly — it silently runs fewer tests than it should. The dSYM upload to PostHog has the same shape: when it breaks, the build stays green and the symbols merely never arrive. The shell suites listed below cover that family of scripts. They auto-run on `pull_request` via `.github/workflows/shell-script-tests.yml` — a separate, much lighter workflow than `build-and-test.yml` (no Xcode, no simulator, no submodule; the whole set runs in under two seconds), which is why it can auto-run when `build-and-test.yml` deliberately stays `workflow_dispatch`-only. Run them by hand after touching any of the scripts they cover:
+`.github/scripts/affected-tests.sh` decides which tests run for every change in this repo, so a regression in it does not fail loudly — it silently runs fewer tests than it should. The dSYM upload to PostHog has the same shape: when it breaks quietly, the build stays green and the symbols merely never arrive. The shell suites listed below cover that family of scripts. They auto-run on `pull_request` via `.github/workflows/shell-script-tests.yml` — a separate, much lighter workflow than `build-and-test.yml` (no Xcode, no simulator, no submodule; the whole set runs in under two seconds), which is why it can auto-run when `build-and-test.yml` deliberately stays `workflow_dispatch`-only. Run them by hand after touching any of the scripts they cover:
 
 ```bash
 zsh .github/scripts/tests/test-affected-tests.sh    # affected-tests.sh: pbxproj classification, whitespace input, output() guard
 zsh scripts/tests/test-pre-push-hook.sh             # scripts/hooks/pre-push: BASE_REF derivation from git's stdin protocol
 zsh scripts/tests/test-affected-error-fallback.sh   # test-affected.sh: CoreTests coverage when affected-tests.sh itself crashes
 zsh scripts/tests/test-background-audio-modes.sh    # Info.plists: the iOS, watch and TV apps all declare the audio background mode
-zsh scripts/tests/test-upload-dsyms-posthog.sh      # upload-dsyms-posthog.sh: warn-never-fail, credentials, and the exact posthog-cli arguments
+zsh scripts/tests/test-upload-dsyms-posthog.sh      # upload-dsyms-posthog.sh: which builds upload, when an archive fails, credentials, and the exact posthog-cli arguments
+zsh scripts/tests/test-build-and-upload.sh          # build_and_upload.sh: a failed archive stops it and shows the reason
 ```
 
 They are dependency-free (no bats) and share their assertions — `ok`/`fail`/`expect_*`/`summarize` live in `scripts/tests/harness.zsh`, which every suite sources — so they print the same TAP-ish `ok -` / `FAIL -` lines and exit nonzero on any failure. They build throwaway fixtures in `mktemp -d`, so they never touch the working tree — the dSYM suite also stubs the `posthog-cli` binary, narrows `PATH`, and redirects `HOME`, so it neither hits the network nor lets a real API key decide an outcome.
