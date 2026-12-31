@@ -46,8 +46,9 @@ struct SystemKillTests {
         #expect(SystemKill(diagnosticJSON: Self.json(reason: reason)) == nil)
     }
 
-    /// PostHog's crash handler reports these, so a matching code must not send them twice.
-    @Test("A crash PostHog's handler can catch is not a system kill, whatever its reason says", arguments: [
+    /// PostHog's crash handler can report all of these but `EXC_RESOURCE`, so a matching code must
+    /// not send them twice. `EXC_RESOURCE` is out of scope, and nothing reports it.
+    @Test("Only EXC_CRASH with SIGKILL is a system kill, whatever the reason says", arguments: [
         (10, 6), // EXC_CRASH, SIGABRT
         (1, 11), // EXC_BAD_ACCESS, SIGSEGV
         (1, 10), // EXC_BAD_ACCESS, SIGBUS
@@ -55,7 +56,7 @@ struct SystemKillTests {
         (11, 9), // EXC_RESOURCE, SIGKILL
         (12, 9), // EXC_GUARD, SIGKILL
     ])
-    func ignoresCatchableCrashes(exceptionType: Int, signal: Int) {
+    func ignoresOtherExceptionsAndSignals(exceptionType: Int, signal: Int) {
         let json = Self.json(exceptionType: exceptionType, signal: signal, reason: "Namespace SPRINGBOARD, Code 0x8badf00d")
         #expect(SystemKill(diagnosticJSON: json) == nil)
     }
