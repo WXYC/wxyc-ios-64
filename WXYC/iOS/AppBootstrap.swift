@@ -29,7 +29,7 @@ enum AppBootstrap {
 
     /// Installs the shared error reporter and forwards warning and error log lines to PostHog Logs.
     static func setUpErrorReporting() {
-        ErrorReporting.shared = CompositeErrorReporter()
+        ErrorReporting.shared = PostHogErrorReporter.shared
         Logger.addDestination(PostHogLogsDestination())
     }
 }
