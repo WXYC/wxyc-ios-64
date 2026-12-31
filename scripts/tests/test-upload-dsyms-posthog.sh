@@ -143,6 +143,21 @@ OUT=$(run_script); RC=$?
 expect_exit "a posthog-cli outside PATH but in the search dirs exits 0" "$RC" "0" "$OUT"
 expect_contains "it is found and called" "$(<"$STUB_LOG")" "argv: dsym upload"
 
+# An npm install of posthog-cli is a script whose interpreter, node, sits beside
+# it in a folder that a build under Xcode.app does not have on PATH. The folder
+# goes last, so nothing in it replaces a system tool the CLI runs.
+new_case "cli-needs-interpreter-beside-it"
+CASE_KEY="env-key"
+CASE_SEARCH_DIRS="$FIXTURE/cli-needs-interpreter-beside-it/brew-bin"
+make_stub "$CASE_SEARCH_DIRS"
+printf '#!/bin/sh\necho "PATH=$PATH" >> "$STUB_LOG"\nexec /bin/sh "$@"\n' > "$CASE_SEARCH_DIRS/stub-node"
+chmod +x "$CASE_SEARCH_DIRS/stub-node"
+sed -i '' '1s|.*|#!/usr/bin/env stub-node|' "$CASE_SEARCH_DIRS/posthog-cli"
+OUT=$(run_script); RC=$?
+expect_exit "a posthog-cli whose interpreter is beside it exits 0" "$RC" "0" "$OUT"
+expect_eq "it uploads" "$OUT" "note: uploaded debug symbols to PostHog (project 134292)"
+expect_contains "its folder comes last on PATH" "$(<"$STUB_LOG")" "PATH=$CASE_BIN:/usr/bin:/bin:/usr/sbin:/sbin:$CASE_SEARCH_DIRS"$'\n'
+
 new_case "no-key-no-file"
 make_stub
 OUT=$(run_script); RC=$?
