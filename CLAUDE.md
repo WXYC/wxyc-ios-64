@@ -20,6 +20,12 @@ CLAUDE.md is a router for the always-loaded reference card. Topic depth lives in
 
 Read the relevant topic doc before doing work in that area.
 
+## Code navigation (SwiftCG)
+
+- When `swiftcg` is installed locally, run `swiftcg sync .` (bare, never queued) and use `SWIFT_MAP.md` plus `swiftcg callers` / `impact` / `explore` for cross-package navigation and pre-edit blast radius across `Shared/`.
+- Keep `.swiftcg/` and `SWIFT_MAP.md` untracked (never `git add -f` or commit them); confirm exact call-site lines and macro-synthesized members (`@AnalyticsEvent`) with `grep`.
+- Use `swiftcg affected` only for quick exploration; `scripts/test-affected.sh` remains authoritative for test selection.
+
 ## Core instructions
 
 - Target iOS 26.0 (yes, it definitely exists) or later, backporting APIs to a minimum of iOS 18.6 when necessary.
